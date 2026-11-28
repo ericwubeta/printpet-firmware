@@ -1,43 +1,40 @@
-# PrintPet Core 1.6.1
+# PrintPet Firmware
 
 English | [简体中文](README.zh_CN.md)
 
-Read-only Bambu printer monitoring on third-party FoloToy AI Passport hardware: ESP32-C3, 8MiB flash, no PSRAM. No official FoloToy or Bambu Lab affiliation.
+PrintPet is community firmware for the third-party FoloToy AI Passport (ESP32-C3, 8 MiB flash, no PSRAM). It provides read-only monitoring of Bambu Lab printer progress, temperatures, and filament.
 
-## Choose the firmware you prefer
+## Download
 
-- [Core 1.6.1](https://github.com/ericwubeta/printpet-firmware/releases/tag/v1.6.1): monitoring with optional LAN camera previews, persistent printer/page selection and automatic power-off; fixes weak-AP selection on same-SSID mesh/extender networks. See the [release notes](docs/RELEASE_CORE_1.6.1.md).
-- [Core 1.5.2](https://github.com/ericwubeta/printpet-firmware/releases/tag/v1.5.2): the retained compact 1.5.x monitor, without the 1.6.0 camera features.
-- [Spirit 2.0.1](https://github.com/ericwubeta/printpet-firmware/releases/tag/v2.0.1): monitoring plus six characters, state animation and short voice prompts. This renumbers the local 2.2.0 feature set; it does not restore early experimental code.
+- **[PrintPet Core 1.6.2](https://github.com/ericwubeta/printpet-firmware/releases/tag/v1.6.2)** offers a compact monitor with an optional LAN camera preview. This update reduces repeated frame reads and lowers Wi-Fi receive latency during preview while connected to a USB host. [Download the full ZIP](https://github.com/ericwubeta/printpet-firmware/releases/download/v1.6.2/PrintPet-Core-1.6.2-install-recovery.zip)
+- **[PrintPet Spirit 2.0.6](https://github.com/ericwubeta/printpet-firmware/releases/tag/v2.0.6)** adds six characters, print-state animations, and short voice prompts to the monitor. This update retains the last reported external spool name and color during cloud reconnects and fixes a disconnect caused by low memory while reading cloud status. [Download the full ZIP](https://github.com/ericwubeta/printpet-firmware/releases/download/v2.0.6/PrintPet-Spirit-2.0.6-install-recovery.zip)
 
-These complete releases share the identity-protected layout. Historical tags remain unchanged. The Windows desktop application is separate. No firmware controls printers, includes desktop AI chat, or synchronizes with the desktop app. Core 1.6.0 camera features are not part of the existing Spirit 2.0.1 release.
+Both releases add a separate external spool page. On X2D, you can view the external spool alongside an attached AMS.
 
-## Camera monitoring and power
+The Windows desktop app, PrintPet - 打印小监工, is available separately. [PrintPet website](https://printpet.684159.xyz/#downloads) · [Release history](https://github.com/ericwubeta/printpet-firmware/releases)
 
-The second detail page shows the supported printer's LAN JPEG preview with measured FPS and print status. Configure the printer IP/hostname and LAN access code in provisioning. Earlier camera hardware tests covered X2D at about 0.7–1.0 FPS. This release's board/network test did not include a live printer or camera load; other models and A1/P1 streams remain unverified. This is a JPEG preview, not RTSPS/H.264 video.
+## Installation, upgrade, and recovery
 
-The device restores the last printer and page on startup. After 10 minutes with the screen off, it enters deep sleep if USB power is undetected and no known print is active. Network monitoring stops in deep sleep; a physical key restarts the device. USB host detection cannot reliably identify an ordinary charger/power bank. See [camera controls and compatibility](docs/CAMERA_UI.md) and [automatic power-off](docs/AUTO_POWEROFF.md).
+Extract the full ZIP for your version and run `python printpet_flash.py` to check it offline. Use the complete installation mode for first-time setup, migration from older layouts or community single-file packages, and recovery. Follow the version's guide to check the layout and bootloader requirements before an app-only upgrade. [Core installation guide](https://github.com/ericwubeta/printpet-firmware/blob/v1.6.2/docs/INSTALL.md) · [Spirit installation guide](https://github.com/ericwubeta/printpet-firmware/blob/v2.0.6/docs/INSTALL.md)
 
-## Complete installation / recovery packages
+Both releases use the same layout to preserve the factory identity. The bootloader belongs at `0x0`, the application at `0x370000`, and Spirit resources at `0x10000`. Keep `0x310000–0x36FFFF` intact, including the read-only `cardid` partition. The installer backs up the device before writing. Recover lost factory identity data from the original device's own backup or through the hardware vendor.
 
-The old 2.2.0 archive was an app/resource-only upgrade for a prior PrintPet layout, not a first-install or recovery image. An application flashed at 0x0 replaces boot information. Its old 4MiB layout also conflicts with the vendor Arduino identity reservation.
+## Core camera monitoring and power
 
-Use the complete ZIP and [installation guide](docs/INSTALL.md). Only the bootloader belongs at 0x0. The application belongs at **0x370000**, resources at 0x10000. The cardid partition at 0x356000 (16KiB) is read-only; the entire 0x310000–0x36FFFF gap is preserved. Do not erase the chip, fill the gap in a merged image, or reuse the old app offset. The tool defaults to offline validation; explicit install/upgrade, port and confirm-write flags are required for serial access. It preserves a per-device backup and never retries writes automatically.
+Enter the printer address and LAN access code in setup to enable the JPEG preview on the second detail page. The preview shows the current print status and measured frame rate. X2D is the model covered by the hardware observations. [Camera setup and compatibility](https://github.com/ericwubeta/printpet-firmware/blob/v1.6.2/docs/CAMERA_UI.md)
 
-Already overwritten identity or account data cannot be recreated from generic firmware. Use the same device's original backup or the vendor; never copy another device's full dump.
+Core restores the last printer and page at startup. It enters deep sleep after 10 continuous minutes with the screen off, no USB host connection, and no known active print. Press a physical button to resume monitoring. USB host detection may miss ordinary chargers and power banks. [Automatic power-off](https://github.com/ericwubeta/printpet-firmware/blob/v1.6.2/docs/AUTO_POWEROFF.md)
 
-## Build
+## Release verification
 
-Use ESP-IDF 5.5.3–5.5.x for esp32c3. Clean checkouts use main/secrets.h.example automatically; never embed personal credentials in a distribution.
+- **Core 1.6.2** camera changes were observed on one X2D during a print using a development build with the same camera code. It received 71 distinct frames in about 96 seconds. [Core verification details](https://github.com/ericwubeta/printpet-firmware/blob/v1.6.2/docs/RELEASE_CORE_1.6.2.md)
+- **Spirit 2.0.6** used the exact release application for an app-only upgrade on one AI Passport. Readback confirmed that settings and factory identity data were retained. The device identified the glow-in-the-dark filament on the X2D's external spool and stayed connected for the 5 minutes and 12 seconds observed. [Spirit verification details](https://github.com/ericwubeta/printpet-firmware/blob/v2.0.6/docs/RELEASE_SPIRIT_2.0.6.md)
 
-```text
-idf.py build
-python tools/build_bundle.py --build build --output dist
-```
+The two full ZIPs were verified offline and through simulated installation and upgrade.
 
-New builds do not inherit this release's board results. Package metadata defaults to untested; `--device-tested` requires an explicit `--device-test-scope` for the exact image covered by recorded observations.
+## Build from source
 
-Use the validated package, not the default flash command for an unknown layout. Build: PASS (ESP-IDF 5.5.5, LVGL 9.5.0). The 71 regressions, both MQTT/LVGL read-only host checks, package negatives and simulated Flash transactions passed. This exact application completed 32 minutes of USB-powered idle observation on one ESP32-C3/8MiB board: over 31 minutes after cloud connection with no established-session drop, Wi-Fi loss, PING timeout or crash. The original 20 configuration values were retained. First-install/recovery package behavior is covered by offline/synthetic checks; this application was tested as an upgrade on the shared protected layout. Live printing, camera load, other network conditions and battery-current tests remain open.
+Use the tag matching the release you want to build. Use ESP-IDF 5.5.x with target `esp32c3` and run `idf.py build`. For distributable builds, use the example credentials from `main/secrets.h.example`. [Core v1.6.2 source](https://github.com/ericwubeta/printpet-firmware/tree/v1.6.2) · [Spirit v2.0.6 source](https://github.com/ericwubeta/printpet-firmware/tree/v2.0.6)
 
 ## License
 
