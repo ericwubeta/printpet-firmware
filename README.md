@@ -1,4 +1,4 @@
-# PrintPet Core 1.6.2
+# PrintPet Core 1.6.4
 
 English | [简体中文](README.zh_CN.md)
 
@@ -6,7 +6,7 @@ Read-only Bambu printer monitoring on third-party FoloToy AI Passport hardware: 
 
 ## Choose the firmware you prefer
 
-- [Core 1.6.2](https://github.com/ericwubeta/printpet-firmware/releases/tag/v1.6.2): read-only monitoring, a separate external spool page and improvements to optional LAN camera previews. [Release notes](docs/RELEASE_CORE_1.6.2.md)
+- [Core 1.6.4](https://github.com/ericwubeta/printpet-firmware/releases/tag/v1.6.4) adds idle update checks, a manual check in the main menu, and a 30-second screen timeout on both USB and battery. [Release notes](docs/RELEASE_CORE_1.6.4.md)
 - [Core 1.5.2](https://github.com/ericwubeta/printpet-firmware/releases/tag/v1.5.2): the retained compact 1.5.x monitor, without the 1.6.0 camera features.
 - [Spirit 2.0.6](https://github.com/ericwubeta/printpet-firmware/releases/tag/v2.0.6): monitoring with six spirits, state animations and short voice prompts.
 

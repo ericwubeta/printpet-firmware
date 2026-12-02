@@ -18,6 +18,9 @@ CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
 CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
 CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
 
+# The main task seeds Wi-Fi and MQTT while LVGL plays the boot animation.
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=6144
+
 # --- LVGL ---
 CONFIG_LV_COLOR_DEPTH_16=y
 # 关掉 malloc 断言:分配失败时 LVGL 源码自带优雅降级(跳过该字形继续画),

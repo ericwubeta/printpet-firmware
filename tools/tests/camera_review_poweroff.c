@@ -21,6 +21,7 @@ enum { ESP_OK, ESP_ERR_WIFI_NOT_INIT, ESP_ERR_WIFI_NOT_STARTED, ESP_FAIL };
 static screen_poweroff_state_t s_policy;
 static bool s_screen_off, s_wake_pending, s_requested, s_committed;
 static uint32_t s_epoch;
+static uint32_t s_print_sequence;
 typedef struct { uint32_t epoch, print_sequence; } poweroff_request_t;
 static poweroff_request_t s_request;
 static int64_t now_us;
@@ -33,7 +34,7 @@ static void *deferred_arg;
 static const char *scenario;
 static int64_t esp_timer_get_time(void) { return now_us; }
 static bool bsp_battery_usb_connected(void) { return usb; }
-uint32_t app_mqtt_screen_wake_sequence(void) { return print_sequence; }
+uint32_t app_mqtt_print_transition_sequence(void) { return print_sequence; }
 /* @ACTIVE_JOB@ */
 static int xTaskCreate(void (*fn)(void *), const char *name, int stack, void *arg, int priority, void *handle) {
     requests++;
@@ -116,6 +117,18 @@ int main(int argc, char **argv) {
         poll_at(1900000000,true,true); assert(requests==0 && !s_policy.counting);
         poll_at(2000000000,true,false); poll_at(1,true,false);
         assert(!screen_poweroff_poll(&s_policy,true,false,false,false,600000000));
+        return 0;
+    }
+    if (!strcmp(scenario, "finished-between-polls")) {
+        poll_at(0, true, false);
+        print_sequence += 2; // The printer returned to FINISH before the next poll.
+        poll_at(600000000, true, false);
+        assert(requests == 0 && !s_policy.counting);
+        poll_at(601000000, true, false);
+        poll_at(1200999999, true, false);
+        assert(requests == 0);
+        poll_at(1201000000, true, false);
+        assert(requests == 1);
         return 0;
     }
     request();

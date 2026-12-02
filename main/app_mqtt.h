@@ -87,15 +87,15 @@ void app_mqtt_request_now(int idx);
 // 线程安全取第 idx 台机器的状态快照。从未收到过数据时 cloud 为 OFF/CONNECTING。
 void app_mqtt_snapshot(int idx, bambu_state_t *out);
 
-// True when any configured printer has cloud-online RUNNING state. Paused,
-// completed, failed and unknown/offline states do not keep the screen awake.
-bool app_mqtt_any_printing(void);
 // A known unfinished task (RUNNING/PAUSE/PREPARE) blocks power-off even offline.
 bool app_mqtt_has_active_job(void);
+// Every configured printer has reported an idle or terminal state recently
+// on the current cloud connection.
+bool app_mqtt_confirmed_idle(void);
 
-// Monotonic event sequence for observed RUNNING entry / active -> FINISH.
-// Initial and duplicate snapshots do not advance it; independent of UI/power.
-uint32_t app_mqtt_screen_wake_sequence(void);
+// Observed RUNNING entry or active -> FINISH, used to cancel a pending power-off.
+// Initial and duplicate snapshots do not advance the sequence.
+uint32_t app_mqtt_print_transition_sequence(void);
 
 // 云连接已维持的秒数(设备页显示用)。
 int app_mqtt_uptime_sec(void);

@@ -2,6 +2,7 @@
 // Read-only pages: progress, camera, temperature, AMS and device.
 // 数据源:app_mqtt 快照 + bsp_battery;1 秒定时刷新,OK 键上下文操作。
 #include "app_printer.h"
+#include "app_update.h"
 #include "app_identity.h"
 
 #include <math.h>
@@ -104,7 +105,7 @@ static lv_obj_t *s_material_name[BAMBU_TRAY_MAX], *s_material_remain[BAMBU_TRAY_
 static lv_obj_t *s_material_mark[BAMBU_TRAY_MAX], *s_material_gauge[BAMBU_TRAY_MAX];
 // 设备页
 static lv_obj_t *s_d_sn, *s_d_rssi, *s_d_ip, *s_d_cloud, *s_d_wifi_rssi, *s_d_wifi, *s_d_uptime;
-static lv_obj_t *s_d_hms_panel, *s_d_hms_lbl;
+static lv_obj_t *s_d_hms_panel, *s_d_hms_lbl, *s_d_version;
 // 脏检查:数据快照没变时跳过整页重绘,只刷时钟/电量(省电、避免无谓重排)
 static bambu_state_t s_prev;
 static bool s_prev_valid;
@@ -793,6 +794,18 @@ static void device_line(lv_obj_t *p, int y, const char *k, lv_obj_t **val)
     lv_obj_align(*val, LV_ALIGN_TOP_RIGHT, -14, y);
 }
 
+static void refresh_device_version(void)
+{
+    char latest[APP_UPDATE_VERSION_LEN];
+    if (app_update_available(latest)) {
+        lv_obj_set_height(s_d_hms_panel, 60);
+        lv_label_set_text_fmt(s_d_version, "v%s  新版本 v%s\n" APP_UPDATE_SITE, FW_VERSION, latest);
+    } else {
+        lv_obj_set_height(s_d_hms_panel, 72);
+        lv_label_set_text_fmt(s_d_version, APP_PRODUCT_NAME " v%s", FW_VERSION);
+    }
+}
+
 static void page_device_build(lv_obj_t *p)
 {
     device_line(p, 6,  "打印机", &s_d_sn);
@@ -819,9 +832,9 @@ static void page_device_build(lv_obj_t *p)
     lv_obj_set_width(s_d_hms_lbl, 204);
 
     // 固件版本(底部固定)
-    lv_obj_t *ver = label(p, &font_zh14, C_DIM, LV_TEXT_ALIGN_CENTER);
-    lv_label_set_text_fmt(ver, APP_PRODUCT_NAME " v%s", FW_VERSION);
-    lv_obj_align(ver, LV_ALIGN_BOTTOM_MID, 0, -2);
+    s_d_version = label(p, &font_zh14, C_DIM, LV_TEXT_ALIGN_CENTER);
+    lv_obj_align(s_d_version, LV_ALIGN_BOTTOM_MID, 0, -2);
+    refresh_device_version();
 }
 
 static void refresh_device(const bambu_state_t *st)
@@ -1317,9 +1330,24 @@ void app_printer_enter(void)
 }
 
 void app_printer_set_suspended(bool suspended) {
-    if (!s_scr || s_ov_mode || s_slot[s_cur] != CAMERA_SLOT) return;
+    if (!s_scr || s_ov_mode) return;
+    if (!suspended && s_slot[s_cur] == 6) refresh_device_version();
+    if (s_slot[s_cur] != CAMERA_SLOT) return;
     if (suspended) app_camera_stop();
     else app_camera_start(s_midx, 0, CAMERA_VIEW_Y, 240, CAMERA_VIEW_H);
+}
+
+void app_printer_show_update_notice(void)
+{
+    char latest[APP_UPDATE_VERSION_LEN];
+    if (!s_scr || !app_update_claim_notice(latest)) return;
+    lv_obj_t *notice = label(lv_layer_top(), &font_zh14, C_TEXT, LV_TEXT_ALIGN_CENTER);
+    lv_label_set_text_fmt(notice, "新版本 v%s  设备页", latest);
+    lv_obj_set_style_bg_color(notice, lv_color_hex(C_PANEL2), 0);
+    lv_obj_set_style_bg_opa(notice, LV_OPA_COVER, 0);
+    lv_obj_set_style_pad_all(notice, 7, 0);
+    lv_obj_align(notice, LV_ALIGN_BOTTOM_MID, 0, -6);
+    lv_obj_delete_delayed(notice, 6000);
 }
 
 void app_printer_exit(void)

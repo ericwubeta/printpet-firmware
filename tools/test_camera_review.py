@@ -55,8 +55,8 @@ class CameraReviewTests(unittest.TestCase):
         mqtt = sources["mqtt"][sources["mqtt"].index("static void sanitize_job"):sources["mqtt"].index("static void push_pushall")]
         roster = "\n".join(function(sources["config"], name) for name in ["config_machine_count", "config_load_printers"])
         for kind, replacements in {
-            "power": {"PRINTING": function(sources["mqtt"], "app_mqtt_any_printing"),
-                      "SEQUENCE": function(sources["mqtt"], "app_mqtt_screen_wake_sequence"), "MQTT": mqtt,
+            "power": {"ACTIVE_JOB": function(sources["mqtt"], "app_mqtt_has_active_job"),
+                      "SEQUENCE": function(sources["mqtt"], "app_mqtt_print_transition_sequence"), "MQTT": mqtt,
                       "WAKE": function(main, "screen_wake"), "TICK": function(main, "screen_off_tick"),
                       "KEY": function(main, "screen_off_on_key"), "BOOT_KEY": function(main, "boot_key_gesture")},
             "worker": {"READER": reader, "CURRENT": function(sources["camera"], "current"),
@@ -211,6 +211,9 @@ class CameraReviewTests(unittest.TestCase):
     def test_poweroff_countdown_resets_on_activity_power_wake_and_clock_reset(self):
         self.run_case("poweroff", "reset")
 
+    def test_job_started_and_finished_between_polls_restarts_poweroff_countdown(self):
+        self.run_case("poweroff", "finished-between-polls")
+
     def test_poweroff_pending_execution_rechecks_inputs_and_wake_priority(self):
         for case in ["queued-key","queued-usb","queued-print","queued-event","queued-wake","lock-busy","adc-error","held","oom"]:
             self.run_case("poweroff", case)
@@ -225,46 +228,37 @@ class CameraReviewTests(unittest.TestCase):
     def test_inactive_print_states_sleep_with_or_without_usb(self):
         self.run_case("power", "inactive")
 
-    def test_finishing_starts_idle_timeout_while_powered(self):
-        self.run_case("power", "finish")
+    def test_running_print_sleeps_with_or_without_usb(self):
+        self.run_case("power", "running")
 
-    def test_unplugging_running_print_starts_idle_timeout(self):
-        self.run_case("power", "unplug")
-
-    def test_running_print_on_battery_still_sleeps(self):
-        self.run_case("power", "battery")
-
-    def test_any_configured_printing_machine_keeps_powered_screen_on(self):
+    def test_other_printer_stops_poweroff_without_keeping_screen_on(self):
         self.run_case("power", "multi")
 
     def test_stale_or_uninitialized_printing_state_does_not_keep_awake(self):
         self.run_case("power", "offline")
 
-    def test_usb_attach_wakes_once_even_without_printing(self):
-        self.run_case("power", "wake")
+    def test_usb_changes_leave_screen_and_idle_deadline_alone(self):
+        self.run_case("power", "usb")
 
-    def test_start_and_finish_wake_on_both_power_sources(self):
+    def test_start_and_finish_stay_dark_and_still_play_completion_sound(self):
         self.run_case("power", "events")
 
-    def test_initial_historical_states_never_generate_wake_events(self):
+    def test_initial_historical_states_never_generate_print_transitions(self):
         self.run_case("power", "initial")
 
     def test_other_printer_events_and_resume_are_detected_independently(self):
         self.run_case("power", "multi-event")
 
-    def test_event_at_idle_deadline_wins_over_screen_off(self):
-        self.run_case("power", "priority")
+    def test_busy_display_retries_screen_off_before_opening_update_window(self):
+        self.run_case("power", "sleep-retry")
 
-    def test_busy_display_retries_event_and_times_from_success(self):
-        self.run_case("power", "retry")
-
-    def test_pending_events_coalesce_and_sequence_wrap_is_detected(self):
+    def test_print_sequence_wrap_does_not_wake_display(self):
         self.run_case("power", "wrap")
 
     def test_stateless_telemetry_and_reconnect_snapshot_do_not_repeat_event(self):
         self.run_case("power", "telemetry")
 
-    def test_event_while_lit_extends_deadline_only_once(self):
+    def test_only_button_activity_extends_the_idle_deadline(self):
         self.run_case("power", "lit-reset")
 
     def test_delayed_key_wake_still_consumes_the_original_click(self):

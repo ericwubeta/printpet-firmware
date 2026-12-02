@@ -1,13 +1,12 @@
-// main/app_boot.c —— PrintPet Core 产品名与终端开机动画。
+// main/app_boot.c —— 拓竹标志与 PrintPet Core 终端开机动画。
 // 结束后回调交给主流程(打印机状态屏)。
 #include "app_boot.h"
-#include "app_identity.h"
 
 #include <stdio.h>
 #include <string.h>
 
 #include "esp_log.h"
-#include "font_zh.h"
+#include "logo_bambu.h"
 #include "lvgl.h"
 
 #define BG      0x04070A
@@ -16,14 +15,18 @@
 #define NEON    0x19E3C0
 #define ACCENT  0xFF4D8D
 #define DIM     0x2E6B62
+#define BOOT_TYPE_MS 36
+#define BOOT_LINE_PAUSE_MS 110
+#define BOOT_PROGRESS_MS 1200
+#define BOOT_HOLD_MS 850
 
 // boot 日志(行宽控制在 ~22 字符内,适配 14px 字体与面板宽度)
 // 第 0 行在 app_boot_show 里用 FW_VERSION 填充,不再硬编码版本号。
 static const char *k_lines[5] = {
     "> boot v?.?.?",
-    "> link wifi ...... ok",
-    "> link bambu ..... ok",
-    "> mount panel .... ok",
+    "> start wifi service",
+    "> start cloud link",
+    "> mount panel",
     "> exec monitor()",
 };
 static char s_line0[32];
@@ -39,6 +42,7 @@ typedef struct {
     lv_timer_t *cur;
     lv_timer_t *fin;
     void (*done)(void);
+    bool (*can_enter)(void);
     int li;
     int ch;
     int pause;
@@ -50,6 +54,7 @@ static boot_ctx_t s_ctx;
 
 static void real_finish(lv_timer_t *t)
 {
+    if (s_ctx.can_enter && !s_ctx.can_enter()) return;
     lv_timer_delete(t);
     void (*done)(void) = s_ctx.done;
     lv_obj_t *scr = s_ctx.scr;
@@ -69,7 +74,7 @@ static void bar_anim_cb(void *obj, int32_t v)
 static void bar_complete_cb(lv_anim_t *a)
 {
     lv_obj_set_style_opa(s_ctx.ready, LV_OPA_COVER, 0);
-    s_ctx.fin = lv_timer_create(real_finish, 600, NULL);
+    s_ctx.fin = lv_timer_create(real_finish, BOOT_HOLD_MS, NULL);
 }
 
 static void start_bar(void)
@@ -80,7 +85,7 @@ static void start_bar(void)
     lv_anim_set_var(&a, s_ctx.bar);
     lv_anim_set_exec_cb(&a, bar_anim_cb);
     lv_anim_set_values(&a, 0, 144);
-    lv_anim_set_duration(&a, 700);
+    lv_anim_set_duration(&a, BOOT_PROGRESS_MS);
     lv_anim_set_path_cb(&a, lv_anim_path_ease_in_out);
     lv_anim_set_completed_cb(&a, bar_complete_cb);
     lv_anim_start(&a);
@@ -93,15 +98,16 @@ static void cursor_cb(lv_timer_t *t)
     lv_obj_set_style_opa(s_ctx.cursor, on ? LV_OPA_COVER : LV_OPA_MIN, 0);
 }
 
-static void type_one(void)
+static void typing_cb(lv_timer_t *timer)
 {
+    (void)timer;
     boot_ctx_t *c = &s_ctx;
     if (c->li >= 5) {
         lv_obj_set_style_opa(c->cursor, LV_OPA_MIN, 0);
         return;
     }
     if (c->pause > 0) {
-        c->pause -= 14;
+        c->pause -= BOOT_TYPE_MS;
         return;
     }
     const char *line = k_lines[c->li];
@@ -117,7 +123,7 @@ static void type_one(void)
         if (line[c->ch] == 0) {
             c->li++;
             c->ch = 0;
-            c->pause = 90;
+            c->pause = BOOT_LINE_PAUSE_MS;
         }
     } else {
         char cc = line[c->ch];
@@ -134,27 +140,20 @@ static void type_one(void)
     }
 }
 
-static void typing_cb(lv_timer_t *t)
-{
-    type_one();
-    type_one();
-}
-
-void app_boot_show(void (*done)(void))
+void app_boot_show(void (*done)(void), bool (*can_enter)(void))
 {
     memset(&s_ctx, 0, sizeof(s_ctx));
     s_ctx.done = done;
+    s_ctx.can_enter = can_enter;
     s_ctx.scr = lv_obj_create(NULL);
     lv_obj_remove_flag(s_ctx.scr, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_style_bg_color(s_ctx.scr, lv_color_hex(BG), 0);
     lv_obj_set_style_border_width(s_ctx.scr, 0, 0);
     lv_obj_set_style_pad_all(s_ctx.scr, 0, 0);
 
-    lv_obj_t *brand = lv_label_create(s_ctx.scr);
-    lv_obj_set_style_text_font(brand, &font_zh20, 0);
-    lv_obj_set_style_text_color(brand, lv_color_hex(NEON), 0);
-    lv_label_set_text(brand, APP_PRODUCT_NAME);
-    lv_obj_align(brand, LV_ALIGN_TOP_MID, 0, 60);
+    lv_obj_t *logo = lv_image_create(s_ctx.scr);
+    lv_image_set_src(logo, &logo_bambu_img);
+    lv_obj_align(logo, LV_ALIGN_TOP_MID, 0, 30);
 
     // 终端面板
     lv_obj_t *panel = lv_obj_create(s_ctx.scr);
@@ -249,7 +248,7 @@ void app_boot_show(void (*done)(void))
 
     lv_screen_load(s_ctx.scr);
 
-    ESP_LOGI("app_boot", "terminal boot start");
-    s_ctx.typ = lv_timer_create(typing_cb, 14, NULL);
+    ESP_LOGI("app_boot", "Bambu logo terminal boot start");
+    s_ctx.typ = lv_timer_create(typing_cb, BOOT_TYPE_MS, NULL);
     s_ctx.cur = lv_timer_create(cursor_cb, 250, NULL);
 }

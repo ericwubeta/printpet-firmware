@@ -12,8 +12,9 @@ static int esp_read_mac(uint8_t *out, int kind) {
 static uint32_t esp_random(void) { return test_nonce++; }
 /* @CLIENT_ID@ */
 static bambu_state_t s_state[BAMBU_MACHINE_MAX], s_prev;
+static int64_t s_gcode_reported_us[BAMBU_MACHINE_MAX];
 static bool s_ever_data[BAMBU_MACHINE_MAX];
-static atomic_uint s_screen_wake_sequence;
+static atomic_uint s_print_transition_sequence;
 static int s_lock;
 #define xSemaphoreTake(...) 1
 #define xSemaphoreGive(...) ((void)0)

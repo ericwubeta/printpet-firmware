@@ -2620,7 +2620,13 @@ static LV_ATTRIBUTE_IMG_DATA uint16_t logo_bambu_px[] = {
 };
 
 const lv_image_dsc_t logo_bambu_img = {
-    .header = { .w = 240, .h = 87, .cf = LV_COLOR_FORMAT_NATIVE },
+    .header = {
+        .magic = LV_IMAGE_HEADER_MAGIC,
+        .cf = LV_COLOR_FORMAT_RGB565,
+        .w = 240,
+        .h = 87,
+        .stride = 240 * sizeof(uint16_t),
+    },
     .data = (const uint8_t *)logo_bambu_px,
     .data_size = sizeof(logo_bambu_px),
 };

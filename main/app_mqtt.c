@@ -13,7 +13,6 @@
 #include <stdatomic.h>
 #include "app_config.h"
 #include "app_notify.h"
-#include "app_screen_policy.h"
 #include "esp_crt_bundle.h"
 #include "esp_log.h"
 #include "esp_random.h"
@@ -44,9 +43,10 @@ static esp_mqtt_client_handle_t s_cli;
 static esp_timer_handle_t s_push_timer;
 static SemaphoreHandle_t s_lock;
 static bambu_state_t s_state[BAMBU_MACHINE_MAX];   // 每台机器独立状态槽
+static int64_t s_gcode_reported_us[BAMBU_MACHINE_MAX];
 static int64_t s_conn_since;      // 云连接建立的时间戳(us)
 static bool s_ever_data[BAMBU_MACHINE_MAX];
-static atomic_uint s_screen_wake_sequence;
+static atomic_uint s_print_transition_sequence;
 
 // 凭据:NVS(配网写入)优先,空则回落 secrets.h。app_mqtt_start 时解析一次。
 static char s_uid[40];            // "u_<USER_ID>"
@@ -508,6 +508,14 @@ static void update_material_activity(bambu_state_t *st, const char *pr, int len)
         st->external_trays[i].active = st->external_trays[i].is_used && i == external_index;
 }
 
+static bool is_print_transition(const char *previous, const char *current)
+{
+    if (!previous[0] || !strcmp(previous, current)) return false;
+    return !strcmp(current, "RUNNING") ||
+           (!strcmp(current, "FINISH") &&
+            (!strcmp(previous, "RUNNING") || !strcmp(previous, "PAUSE")));
+}
+
 static void parse_report(int idx, const char *data, int len)
 {
     bambu_state_t *const st = &s_state[idx];
@@ -528,12 +536,11 @@ static void parse_report(int idx, const char *data, int len)
         if (v) {
             char gs[10];
             if (jstr(v, ve, gs, sizeof(gs)) && gs[0]) {
+                s_gcode_reported_us[idx] = esp_timer_get_time();
                 notification = app_notify_transition(st->gcode_state, gs);
                 bool changed = strcmp(st->gcode_state, gs) != 0;
-                // Initial snapshots establish a baseline. Only subsequent
-                // entry into RUNNING or an active -> FINISH transition wakes.
-                if (screen_print_wake_transition(st->gcode_state, gs)) {
-                    atomic_fetch_add_explicit(&s_screen_wake_sequence, 1, memory_order_relaxed);
+                if (is_print_transition(st->gcode_state, gs)) {
+                    atomic_fetch_add_explicit(&s_print_transition_sequence, 1, memory_order_relaxed);
                 }
                 strlcpy(st->gcode_state, gs, sizeof(st->gcode_state));
                 // 状态切换到 IDLE / FINISH / FAILED 且不再是打印中:
@@ -774,7 +781,10 @@ static void on_mqtt(void *handler_arg, esp_event_base_t base, int32_t id, void *
         ESP_LOGI(TAG, "拓竹云已连接(机器数=%d)", s_mcount);
         s_conn_since = esp_timer_get_time();
         if (xSemaphoreTake(s_lock, pdMS_TO_TICKS(100)) == pdTRUE) {
-            for (int i = 0; i < s_mcount; i++) s_state[i].cloud = BAMBU_CLOUD_ONLINE;
+            for (int i = 0; i < s_mcount; i++) {
+                s_gcode_reported_us[i] = 0;
+                s_state[i].cloud = BAMBU_CLOUD_ONLINE;
+            }
             xSemaphoreGive(s_lock);
         }
         // 每台机器各订阅 report topic,否则收不到推送
@@ -917,25 +927,9 @@ void app_mqtt_request_now(int idx)
     push_pushall(idx);
 }
 
-uint32_t app_mqtt_screen_wake_sequence(void)
+uint32_t app_mqtt_print_transition_sequence(void)
 {
-    return atomic_load_explicit(&s_screen_wake_sequence, memory_order_relaxed);
-}
-
-bool app_mqtt_any_printing(void)
-{
-    if (!s_lock) return false;
-    bool printing = false;
-    xSemaphoreTake(s_lock, portMAX_DELAY);
-    for (int i = 0; i < s_mcount; i++) {
-        if (s_state[i].cloud == BAMBU_CLOUD_ONLINE &&
-            !strcmp(s_state[i].gcode_state, "RUNNING")) {
-            printing = true;
-            break;
-        }
-    }
-    xSemaphoreGive(s_lock);
-    return printing;
+    return atomic_load_explicit(&s_print_transition_sequence, memory_order_relaxed);
 }
 
 bool app_mqtt_has_active_job(void)
@@ -952,6 +946,22 @@ bool app_mqtt_has_active_job(void)
     }
     xSemaphoreGive(s_lock);
     return active;
+}
+
+bool app_mqtt_confirmed_idle(void)
+{
+    if (!s_lock || xSemaphoreTake(s_lock, pdMS_TO_TICKS(10)) != pdTRUE) return false;
+    const int64_t now = esp_timer_get_time();
+    bool idle = s_mcount > 0;
+    for (int i = 0; i < s_mcount && idle; i++) {
+        const char *state = s_state[i].gcode_state;
+        int64_t last_report = s_gcode_reported_us[i];
+        idle = s_state[i].cloud == BAMBU_CLOUD_ONLINE && last_report > 0 &&
+               now - last_report <= 120 * INT64_C(1000000) &&
+               (!strcmp(state, "IDLE") || !strcmp(state, "FINISH") || !strcmp(state, "FAILED"));
+    }
+    xSemaphoreGive(s_lock);
+    return idle;
 }
 
 void app_mqtt_snapshot(int idx, bambu_state_t *out)

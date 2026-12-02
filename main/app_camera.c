@@ -703,3 +703,10 @@ bool app_camera_active(void) {
     portENTER_CRITICAL(&s_guard); bool active = s_requested; portEXIT_CRITICAL(&s_guard);
     return active;
 }
+
+bool app_camera_busy(void) {
+    portENTER_CRITICAL(&s_guard);
+    bool busy = s_requested || s_starting || s_task;
+    portEXIT_CRITICAL(&s_guard);
+    return busy;
+}

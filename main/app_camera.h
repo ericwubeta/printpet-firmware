@@ -22,3 +22,5 @@ void app_camera_stop(void);
 void app_camera_refresh(void);
 void app_camera_snapshot(camera_state_t *out);
 bool app_camera_active(void);
+// Includes the worker's cleanup after the camera page or screen is closed.
+bool app_camera_busy(void);

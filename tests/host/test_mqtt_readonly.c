@@ -237,11 +237,38 @@ static void exercise_external_spools(void)
     puts("PASS: independent external spools, partial updates, slot selection and printer isolation");
 }
 
+static void exercise_update_idle(void)
+{
+    machine_count = 2;
+    app_mqtt_start();
+    fire(MQTT_EVENT_CONNECTED, NULL);
+    assert(!app_mqtt_confirmed_idle());
+    report(0, "{\"print\":{\"gcode_state\":\"IDLE\"}}");
+    report(1, "{\"print\":{\"gcode_state\":\"FINISH\"}}");
+    assert(app_mqtt_confirmed_idle());
+    report(1, "{\"print\":{\"gcode_state\":\"PAUSE\"}}");
+    assert(!app_mqtt_confirmed_idle());
+    report(1, "{\"print\":{\"gcode_state\":\"PREPARE\"}}");
+    assert(!app_mqtt_confirmed_idle());
+    report(1, "{\"print\":{\"gcode_state\":\"FAILED\"}}");
+    assert(app_mqtt_confirmed_idle());
+    fire(MQTT_EVENT_DISCONNECTED, NULL);
+    assert(!app_mqtt_confirmed_idle());
+    fire(MQTT_EVENT_CONNECTED, NULL);
+    assert(!app_mqtt_confirmed_idle());
+    report(0, "{\"print\":{\"gcode_state\":\"IDLE\"}}");
+    report(1, "{\"print\":{\"gcode_state\":\"IDLE\"}}");
+    assert(app_mqtt_confirmed_idle());
+    clock_us += 121000000;
+    assert(!app_mqtt_confirmed_idle());
+}
+
 int main(void)
 {
     app_mqtt_request_now(0);
     assert(sent == 0);
     for (int count = 1; count <= 4; count++) exercise(count);
     exercise_external_spools();
+    exercise_update_idle();
     return 0;
 }

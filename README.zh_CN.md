@@ -1,4 +1,4 @@
-# PrintPet Core 1.6.2
+# PrintPet Core 1.6.4
 
 [English](README.md) | 简体中文
 
@@ -6,7 +6,7 @@
 
 ## 两条固件，按喜好选择
 
-- **[Core 1.6.2](https://github.com/ericwubeta/printpet-firmware/releases/tag/v1.6.2)**：只读监控，新增独立外挂耗材页，优化可选的局域网相机预览。 [更新说明](docs/RELEASE_CORE_1.6.2.md)
+- **[Core 1.6.4](https://github.com/ericwubeta/printpet-firmware/releases/tag/v1.6.4)** 新增闲时查更新和主菜单手动查询，USB 与电池供电均支持约 30 秒无操作自动息屏。[更新说明](docs/RELEASE_CORE_1.6.4.md)
 - **[Core 1.5.2](https://github.com/ericwubeta/printpet-firmware/releases/tag/v1.5.2)**：保留的1.5.x简洁监控版，不含1.6.0新增相机功能。
 - **[Spirit 2.0.6](https://github.com/ericwubeta/printpet-firmware/releases/tag/v2.0.6)**：提供六位精灵、状态动作和短语音。
 

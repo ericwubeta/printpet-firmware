@@ -22,6 +22,8 @@
 #include "app_mqtt.h"
 #include "app_camera.h"
 #include "app_screen_policy.h"
+#include "app_update.h"
+#include "app_update_menu.h"
 #include "app_poweroff.h"
 #include "font_zh.h"
 #include "lvgl.h"
@@ -31,16 +33,21 @@
 #include "esp_pm.h"
 #include "esp_sleep.h"
 #include "driver/usb_serial_jtag.h"
+#include <stdatomic.h>
 
 static const char *TAG = "main";
 
 // 空闲熄屏:30s 无按键 → 背光 0 并暂停 LVGL;任意键点亮,并吞掉唤醒它的那一次按键。
-static screen_wake_state_t s_wake_policy;
-static screen_idle_state_t s_idle_policy;
+// ESP_TIMER_TASK serializes the screen timer and the BSP button callbacks.
+static int64_t s_last_screen_activity_us;
+static bool    s_key_wake_pending;
 static bool    s_screen_off;
 static bool    s_swallow_key;
 static bool    s_swallow_released;
 static esp_timer_handle_t s_scr_timer;
+static int s_active = -1; // -1 is the menu, 0 is the printer monitor.
+static bool s_needs_provisioning;
+static atomic_bool s_started_boot_services;
 
 #if CONFIG_PM_ENABLE
 static esp_pm_lock_handle_t s_usb_lock;
@@ -91,46 +98,39 @@ static void pm_init(void)
 }
 #endif
 
-static bool screen_wake(void)
+static void screen_wake(void)
 {
-    if (!app_poweroff_activity()) return false;
-    if (!s_screen_off) return true;
-    if (!bsp_lvgl_lock(200)) return false;
+    app_update_set_idle_window(false);
+    if (!app_poweroff_activity() || !bsp_lvgl_lock(200)) return;
 #if CONFIG_PM_ENABLE
     if (s_awake_lock) esp_pm_lock_acquire(s_awake_lock);
 #endif
-    // Resume rendering before lighting the panel, as with a key wake.
     app_printer_set_suspended(false);
     bsp_lvgl_set_suspended(false);
     bsp_display_backlight(100);
     s_screen_off = false;
+    s_key_wake_pending = false;
+    s_last_screen_activity_us = esp_timer_get_time();
+    if (s_active == 0) app_printer_show_update_notice();
     bsp_lvgl_unlock();
-    return true;
+    ESP_LOGI(TAG, "按键唤醒,亮屏");
 }
 
 static void screen_off_tick(void *arg)
 {
     (void)arg;
-    if (app_poweroff_committed()) return;
-    bool usb_connected = bsp_battery_usb_connected();
-    if (usb_connected != s_wake_policy.usb_connected) {
-        ESP_LOGI(TAG, "USB host power=%d, screen_off=%d", usb_connected, s_screen_off);
-    }
-    bool sleep_due = screen_idle_poll(&s_idle_policy, usb_connected,
-                                      app_mqtt_any_printing(), esp_timer_get_time());
-    bool wake_pending = screen_wake_poll(&s_wake_policy, usb_connected, app_mqtt_screen_wake_sequence());
-    app_poweroff_poll(s_screen_off, wake_pending);
-    if (wake_pending) {
-        // Wake wins over a simultaneous timeout. Keep the request pending if
-        // the LVGL lock is busy, and start its 30 seconds only after success.
-        if (screen_wake()) {
-            screen_wake_ack(&s_wake_policy);
-            screen_idle_activity(&s_idle_policy, esp_timer_get_time());
-            ESP_LOGI(TAG, "Screen wake event handled");
-        }
+    if (app_poweroff_committed()) {
+        app_update_set_idle_window(false);
         return;
     }
-    if (s_screen_off || !sleep_due) return;
+    app_poweroff_poll(s_screen_off, s_key_wake_pending);
+    if (s_key_wake_pending) {
+        // Retry a key wake if the display lock was busy.
+        screen_wake();
+        return;
+    }
+    app_update_poll();
+    if (s_screen_off || esp_timer_get_time() - s_last_screen_activity_us < SCREEN_IDLE_TIMEOUT_US) return;
     if (!bsp_lvgl_lock(200)) return;
     app_printer_set_suspended(true);
     bsp_display_backlight(0);
@@ -141,6 +141,7 @@ static void screen_off_tick(void *arg)
 #endif
     // Network and event checks keep running while the display is suspended.
     s_screen_off = true;
+    app_update_set_idle_window(s_active == 0);
     app_poweroff_poll(true, false);
     bsp_lvgl_unlock();
     ESP_LOGI(TAG, "空闲 30s,熄屏");
@@ -148,11 +149,7 @@ static void screen_off_tick(void *arg)
 
 static void screen_off_init(void)
 {
-    screen_idle_init(&s_idle_policy, esp_timer_get_time());
-    s_wake_policy = (screen_wake_state_t){
-        .usb_connected = bsp_battery_usb_connected(),
-        .print_sequence = app_mqtt_screen_wake_sequence(),
-    };
+    s_last_screen_activity_us = esp_timer_get_time();
     const esp_timer_create_args_t a = {
         .name = "scr_off", .callback = screen_off_tick, .arg = NULL,
     };
@@ -164,9 +161,9 @@ static void screen_off_init(void)
 static bool screen_off_on_key(bsp_btn_ev_t ev)
 {
     if (!app_poweroff_activity()) return true;
-    screen_idle_activity(&s_idle_policy, esp_timer_get_time());
+    s_last_screen_activity_us = esp_timer_get_time();
     if (s_screen_off) {
-        screen_wake_request(&s_wake_policy);
+        s_key_wake_pending = true;
         // Consume the entire wake gesture even if rendering resumes later
         // through the pending-request retry rather than this callback.
         if (ev == BSP_BTN_CLICK || ev == BSP_BTN_DOUBLE) {
@@ -180,11 +177,7 @@ static bool screen_off_on_key(bsp_btn_ev_t ev)
             s_swallow_key = true;
             s_swallow_released = false;
         }
-        if (screen_wake()) {
-            screen_wake_ack(&s_wake_policy);
-            screen_idle_activity(&s_idle_policy, esp_timer_get_time());
-            ESP_LOGI(TAG, "按键唤醒,亮屏");
-        }
+        screen_wake();
         return true;
     }
     if (s_swallow_key) {
@@ -202,10 +195,13 @@ static bool screen_off_on_key(bsp_btn_ev_t ev)
     return false;
 }
 
+enum { UPDATE_MENU_INDEX = 3 };
+
 static const demo_entry_t DEMOS[] = {
     { "打印机", app_printer_enter,   app_printer_exit,   app_printer_key },
     { "配网",   app_provision_enter, app_provision_exit, app_provision_key },
     { "切网",   app_wifi_menu_enter, app_wifi_menu_exit, app_wifi_menu_key },
+    [UPDATE_MENU_INDEX] = { "检查更新", app_update_menu_enter, app_update_menu_exit, app_update_menu_key },
 };
 #define DEMO_COUNT (sizeof(DEMOS) / sizeof(DEMOS[0]))
 
@@ -216,12 +212,16 @@ static lv_obj_t *s_cards[DEMO_COUNT];
 static lv_obj_t *s_rows[DEMO_COUNT];
 static lv_obj_t *s_mascot;
 static int  s_sel;                 // 当前选中项
-static int  s_active = -1;         // 当前所在页面;-1 = 在菜单
 
 static void menu_refresh(void) {
     for (size_t i = 0; i < DEMO_COUNT; i++) {
+        const char *name = DEMOS[i].name;
+        if (i == UPDATE_MENU_INDEX) {
+            char version[APP_UPDATE_VERSION_LEN];
+            if (app_update_available(version)) name = "有新版本";
+        }
         lv_label_set_text_fmt(s_rows[i], "%s%s",
-                              DEMOS[i].name,
+                              name,
                               s_ok[i] ? "" : "  [FAIL]");
         ui_pixel_set_selected(s_cards[i], (int)i == s_sel, s_ok[i]);
         lv_obj_set_style_text_color(s_rows[i],
@@ -233,8 +233,8 @@ static void menu_build(void) {
     s_menu_scr = ui_pixel_screen_create(APP_PRODUCT_NAME);
 
     for (size_t i = 0; i < DEMO_COUNT; i++) {
-        int cy = 140 - (int)(DEMO_COUNT - 1) * 35 + (int)i * 70;   // 多项时竖排居中
-        s_cards[i] = ui_pixel_panel_create(s_menu_scr, 60, cy, 100, 46, UI_PAPER);
+        int y = 53 + (int)i * 54;
+        s_cards[i] = ui_pixel_panel_create(s_menu_scr, 63, y, 114, 42, UI_PAPER);
         s_rows[i] = lv_label_create(s_cards[i]);
         lv_obj_set_style_text_font(s_rows[i], &font_zh14, 0);
         lv_obj_set_style_text_align(s_rows[i], LV_TEXT_ALIGN_CENTER, 0);
@@ -272,7 +272,7 @@ static void on_key(bsp_btn_t btn, bsp_btn_ev_t ev, void *user) {
         } else {
             DEMOS[s_active].key(btn, ev);
         }
-    } else if (ev == BSP_BTN_CLICK) {
+    } else if (s_menu_scr && ev == BSP_BTN_CLICK) {
         if (btn == BSP_BTN_UP || btn == BSP_BTN_DOWN) {     // 菜单里上下选择(修:原来只能选中第一项)
             int n = (int)DEMO_COUNT;
             s_sel = (btn == BSP_BTN_UP) ? (s_sel + n - 1) % n : (s_sel + 1) % n;
@@ -291,20 +291,25 @@ static void on_key(bsp_btn_t btn, bsp_btn_ev_t ev, void *user) {
 
 // 开机动画结束回调(此时已持 LVGL 锁):未配网→配网模式;已配置→联网直达打印机屏
 static void boot_done(void) {
-    if (app_provision_needed()) {
+    if (s_needs_provisioning) {
         ESP_LOGW(TAG, "设备未配网,进入配网模式(热点 + 网页)");
         app_provision_start();
         s_active = 1;
         DEMOS[1].enter();
         return;
     }
-    app_wifi_start();
-    app_mqtt_start();
     s_active = 0;
     DEMOS[0].enter();
+    app_printer_show_update_notice();
 #if CONFIG_CAMERA_START_ON_SECOND_PAGE || defined(CAMERA_DIAGNOSTIC_START)
     if (app_mqtt_machine_count() == 1) app_printer_key(BSP_BTN_DOWN, BSP_BTN_CLICK);
 #endif
+}
+
+static bool boot_can_enter(void)
+{
+    return s_needs_provisioning ||
+           atomic_load_explicit(&s_started_boot_services, memory_order_acquire);
 }
 
 static void boot_key_gesture(bool deep_wake, int mv) {
@@ -344,11 +349,22 @@ void app_main(void) {
     if (s_ok[0]) boot_key_gesture(wake_cause == ESP_SLEEP_WAKEUP_GPIO, bsp_button_read_mv());
     s_ok[1] = true;                                        // 配网页常驻可用(修:原来进不去)
     s_ok[2] = true;                                        // 切网页:依赖已保存 WiFi 列表
+    s_ok[UPDATE_MENU_INDEX] = true;
     bsp_audio_init();                                       // 提示音(完成/失败/HMS)
     bsp_battery_init();                                     // 状态栏电量
 
-    // 开机动画(拓竹 logo)→ 直接进打印机监控页
-    if (bsp_lvgl_lock(1000)) { app_boot_show(boot_done); bsp_lvgl_unlock(); }
+    s_needs_provisioning = app_provision_needed();
+    app_update_init();
+    // Wi-Fi scanning can block. Keep it on the main task while LVGL plays the animation.
+    if (bsp_lvgl_lock(1000)) {
+        app_boot_show(boot_done, boot_can_enter);
+        bsp_lvgl_unlock();
+    }
+    if (!s_needs_provisioning) {
+        app_wifi_start();
+        app_mqtt_start();
+        atomic_store_explicit(&s_started_boot_services, true, memory_order_release);
+    }
 
     ESP_LOGI(TAG, "就绪:Button=%d", s_ok[0]);
 }

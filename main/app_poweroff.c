@@ -24,6 +24,7 @@ static portMUX_TYPE s_guard = portMUX_INITIALIZER_UNLOCKED;
 static screen_poweroff_state_t s_policy;
 static bool s_screen_off, s_wake_pending, s_requested, s_committed;
 static uint32_t s_epoch;
+static uint32_t s_print_sequence;
 typedef struct { uint32_t epoch, print_sequence; } poweroff_request_t;
 static poweroff_request_t s_request;
 
@@ -56,7 +57,7 @@ static void poweroff_task(void *arg) {
     // Check live inputs again after scheduling/lock waits. A pending print event
     // wins even when the corresponding idle task has already finished.
     bool safe = !bsp_battery_usb_connected() && !app_mqtt_has_active_job() &&
-                app_mqtt_screen_wake_sequence() == request.print_sequence &&
+                app_mqtt_print_transition_sequence() == request.print_sequence &&
                 bsp_button_read_mv() >= BSP_BTN_MV_RELEASED_MIN;
     portENTER_CRITICAL(&s_guard);
     safe = safe && !s_committed && s_screen_off && !s_wake_pending && request.epoch == s_epoch;
@@ -103,7 +104,7 @@ static void poweroff_task(void *arg) {
     bool activity = s_epoch != request.epoch;
     portEXIT_CRITICAL(&s_guard);
     if (activity || level != 1 || gpio_get_level(BSP_BTN_GPIO) != 1 || bsp_battery_usb_connected() ||
-        app_mqtt_has_active_job() || app_mqtt_screen_wake_sequence() != request.print_sequence) {
+        app_mqtt_has_active_job() || app_mqtt_print_transition_sequence() != request.print_sequence) {
         ESP_LOGI(TAG, "Activity arrived during shutdown; restarting");
         esp_restart();
         return;
@@ -124,14 +125,18 @@ cancelled:
 void app_poweroff_poll(bool screen_off, bool wake_pending) {
     bool usb = bsp_battery_usb_connected();
     bool active = app_mqtt_has_active_job();
-    uint32_t print_sequence = app_mqtt_screen_wake_sequence();
+    uint32_t print_sequence = app_mqtt_print_transition_sequence();
     bool create = false;
     portENTER_CRITICAL(&s_guard);
     s_screen_off = screen_off;
     s_wake_pending = wake_pending;
     if (!s_committed) {
+        // A print may start and finish between polls while the screen stays off.
+        bool print_activity = print_sequence != s_print_sequence;
+        s_print_sequence = print_sequence;
         bool was_counting = s_policy.counting;
-        bool due = screen_poweroff_poll(&s_policy, screen_off, usb, active, wake_pending, esp_timer_get_time());
+        bool due = screen_poweroff_poll(&s_policy, screen_off, usb, active || print_activity,
+                                        wake_pending, esp_timer_get_time());
         if (was_counting && !s_policy.counting) s_epoch++;
         if (due && !s_requested) {
             s_request = (poweroff_request_t){.epoch=s_epoch, .print_sequence=print_sequence};

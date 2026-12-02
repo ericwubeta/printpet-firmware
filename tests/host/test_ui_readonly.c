@@ -2,6 +2,8 @@
 #include "lvgl.h"
 #include "app_printer.h"
 #include "app_camera.h"
+#include "app_update.h"
+#include "app_update_menu.h"
 #include "app_config.h"
 #include "app_mqtt.h"
 #include "app_notify.h"
@@ -22,6 +24,9 @@ static bool restore_view;
 static printer_view_config_t saved_view;
 static uint8_t display_buffer[240 * 40 * 2];
 static uint8_t screen[240 * 320 * 3];
+static bool update_visible, update_notice;
+static unsigned manual_requests;
+static app_update_manual_result_t manual_result;
 
 void host_log(const char *tag, const char *format, ...) { (void)tag; (void)format; }
 int64_t esp_timer_get_time(void) { return (int64_t)clock_ms * 1000; }
@@ -70,6 +75,27 @@ void app_camera_stop(void) { camera_active = false; }
 void app_camera_refresh(void) { assert(camera_active); camera_refresh_requests++; }
 void app_camera_snapshot(camera_state_t *out)
 { *out = (camera_state_t){.status = CAMERA_UNCONFIGURED}; }
+
+bool app_update_available(char version[APP_UPDATE_VERSION_LEN])
+{
+    if (update_visible) strcpy(version, "1.6.10");
+    return update_visible;
+}
+
+bool app_update_claim_notice(char version[APP_UPDATE_VERSION_LEN])
+{
+    if (!update_notice || !app_update_available(version)) return false;
+    update_notice = false;
+    return true;
+}
+
+void app_update_request_manual(void)
+{
+    manual_requests++;
+    manual_result = (app_update_manual_result_t){.state = APP_UPDATE_MANUAL_CHECKING};
+}
+
+app_update_manual_result_t app_update_manual_result(void) { return manual_result; }
 
 static uint32_t ticks(void) { return clock_ms; }
 
@@ -186,7 +212,7 @@ static void verify_cycle(int page_count, bool screenshots)
     signature(current, sizeof(current)); assert(!strcmp(current, pages[0]));
     press(BSP_BTN_UP, BSP_BTN_CLICK);
     signature(current, sizeof(current)); assert(!strcmp(current, pages[page_count - 1]));
-    assert(strstr(current, "PrintPet Core v1.6.1-host"));
+    assert(strstr(current, "PrintPet Core v" FW_VERSION));
     unsigned before = refresh_requests;
     press(BSP_BTN_OK, BSP_BTN_CLICK); assert(refresh_requests == before + 1);
     press(BSP_BTN_DOWN, BSP_BTN_CLICK);
@@ -246,6 +272,91 @@ static void exercise_external_pages(void)
     puts("PASS: standalone and coexisting external pages; saved view, colour and unknown weight");
 }
 
+static void exercise_update_notice(void)
+{
+    char current[4096];
+    machine_count = 1;
+    set_fixture(0, false);
+    app_printer_enter();
+    advance(100);
+    press(BSP_BTN_UP, BSP_BTN_CLICK);
+    signature(current, sizeof(current));
+    assert(strstr(current, "v" FW_VERSION) && !strstr(current, "1.6.10"));
+    update_visible = update_notice = true;
+    app_printer_set_suspended(false);
+    advance(100);
+    signature(current, sizeof(current));
+    assert(strstr(current, "v" FW_VERSION) && strstr(current, "新版本 v1.6.10") &&
+           strstr(current, "printpet.684159.xyz"));
+    capture("core-device-update");
+    uint32_t before = lv_obj_get_child_count(lv_layer_top());
+    app_printer_show_update_notice();
+    assert(lv_obj_get_child_count(lv_layer_top()) == before + 1);
+    app_printer_show_update_notice();
+    assert(lv_obj_get_child_count(lv_layer_top()) == before + 1);
+    advance(6100);
+    assert(lv_obj_get_child_count(lv_layer_top()) == before);
+    app_printer_exit();
+    update_visible = false;
+}
+
+static void exercise_manual_update_menu(void)
+{
+    char page[512];
+    app_update_menu_enter();
+    advance(100);
+    signature(page, sizeof(page));
+    assert(manual_requests == 1 && strstr(page, "检查更新") &&
+           strstr(page, "当前版本 v" FW_VERSION) && strstr(page, "正在检查"));
+    assert(!strstr(page, APP_UPDATE_SITE));
+
+    manual_result = (app_update_manual_result_t){
+        .state = APP_UPDATE_MANUAL_COMPLETE, .latest = app_update_parse_version("1.6.2")
+    };
+    advance(300);
+    signature(page, sizeof(page));
+    assert(strstr(page, "官网版本 v1.6.2") && strstr(page, "无需更新"));
+    assert(!strstr(page, "已是最新版") && !strstr(page, APP_UPDATE_SITE));
+    capture("core-manual-update");
+
+    app_update_menu_key(BSP_BTN_DOWN, BSP_BTN_CLICK);
+    assert(manual_requests == 1);
+    app_update_menu_key(BSP_BTN_OK, BSP_BTN_CLICK);
+    signature(page, sizeof(page));
+    assert(manual_requests == 2 && strstr(page, "正在检查") && !strstr(page, "1.6.2"));
+
+    manual_result = (app_update_manual_result_t){.state = APP_UPDATE_MANUAL_OFFLINE};
+    advance(300);
+    signature(page, sizeof(page));
+    assert(strstr(page, "请先连接 WiFi"));
+    app_update_menu_key(BSP_BTN_OK, BSP_BTN_CLICK);
+    manual_result = (app_update_manual_result_t){.state = APP_UPDATE_MANUAL_FAILED};
+    advance(300);
+    signature(page, sizeof(page));
+    assert(strstr(page, "检查失败"));
+
+    app_update_menu_key(BSP_BTN_OK, BSP_BTN_CLICK);
+    manual_result = (app_update_manual_result_t){
+        .state = APP_UPDATE_MANUAL_COMPLETE, .latest = app_update_parse_version(FW_VERSION)
+    };
+    advance(300);
+    signature(page, sizeof(page));
+    assert(strstr(page, "官网版本 v" FW_VERSION) && strstr(page, "已是最新版"));
+
+    app_update_menu_key(BSP_BTN_OK, BSP_BTN_CLICK);
+    manual_result.latest = app_update_parse_version("1.6.10");
+    manual_result.state = APP_UPDATE_MANUAL_COMPLETE;
+    advance(300);
+    signature(page, sizeof(page));
+    assert(manual_requests == 5 && strstr(page, "官网版本 v1.6.10") &&
+           strstr(page, "发现新版本") && strstr(page, APP_UPDATE_SITE));
+    capture("core-manual-update-available");
+    app_update_menu_exit();
+    app_update_menu_key(BSP_BTN_OK, BSP_BTN_CLICK);
+    assert(manual_requests == 5);
+    puts("PASS: update page starts a check, shows official version and results, and supports OK retry");
+}
+
 int main(void)
 {
     lv_init(); lv_tick_set_cb(ticks);
@@ -275,6 +386,8 @@ int main(void)
         printf("PASS: %d AMS, %d monitoring pages, bidirectional wrap and OK refresh\n", ams, pages);
     }
     exercise_external_pages();
+    exercise_update_notice();
+    exercise_manual_update_menu();
     for (int count = 2; count <= 4; count++) {
         machine_count = count; set_fixture(1, true);
         for (int round = 0; round < 5; round++) {
