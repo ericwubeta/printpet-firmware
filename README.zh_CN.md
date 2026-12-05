@@ -1,4 +1,4 @@
-# PrintPet Core 1.6.4
+# PrintPet Core 1.6.5
 
 [English](README.md) | 简体中文
 
@@ -6,7 +6,7 @@
 
 ## 两条固件，按喜好选择
 
-- **[Core 1.6.4](https://github.com/ericwubeta/printpet-firmware/releases/tag/v1.6.4)** 新增闲时查更新和主菜单手动查询，USB 与电池供电均支持约 30 秒无操作自动息屏。[更新说明](docs/RELEASE_CORE_1.6.4.md)
+- **[Core 1.6.5](https://github.com/ericwubeta/printpet-firmware/releases/tag/v1.6.5)** 修复多机总览空白，同账号最多监控八台，每页最多四台。[更新说明](docs/RELEASE_CORE_1.6.5.md)
 - **[Core 1.5.2](https://github.com/ericwubeta/printpet-firmware/releases/tag/v1.5.2)**：保留的1.5.x简洁监控版，不含1.6.0新增相机功能。
 - **[Spirit 2.0.6](https://github.com/ericwubeta/printpet-firmware/releases/tag/v2.0.6)**：提供六位精灵、状态动作和短语音。
 
@@ -41,7 +41,7 @@ python tools/build_bundle.py --build build --output dist
 
 ## 验证范围
 
-Build: PASS（ESP-IDF 5.5.5、LVGL 9.5.0）。71项回归、两套MQTT/LVGL只读主机测试、包负例及模拟Flash事务通过。正式包应用与实机测试版本逐字节一致：一台ESP32-C3/8MiB设备、USB供电、空闲监控连续采集32分钟，成功联网后超过31分钟，已连接会话断开、Wi-Fi掉线、心跳超时和崩溃均为0，原20项配置保留。应用在既有共享保护布局上升级验证；完整首次安装/恢复包路径主要由离线和模拟事务检查覆盖。真实打印、相机负载、其他网络环境及电池电流仍待补测。
+通过固件构建、八台主机回归、离线包校验和模拟安装。带本地标记的同功能构建在一台 Passport 上验证了单台真实打印机连接和设置保留。八台真实打印机并发、相机与电池异常重启仍需分别实测。 [验证范围](docs/RELEASE_CORE_1.6.5.md)
 
 ## 角色与声音
 

@@ -3,6 +3,7 @@
 #undef esp_timer_get_time
 #include "app_screen_policy.h"
 #include "app_poweroff.h"
+#include "app_reset_diag.h"
 #include "app_mqtt.h"
 #define ESP_LOGW(...) ((void)0)
 #define ESP_LOGE(...) ((void)0)
@@ -32,6 +33,13 @@ static uint32_t print_sequence;
 static void (*deferred)(void *);
 static void *deferred_arg;
 static const char *scenario;
+static app_reset_diag_stage_t last_diag_stage = APP_RESET_DIAG_BOOT_READY;
+void app_reset_diag_note(app_reset_diag_stage_t stage, bool usb_detected, int mv, int soc) {
+    assert(mv == -1 && soc == -1);
+    assert(usb_detected == usb);
+    assert(last_diag_stage == APP_RESET_DIAG_DEEP_SLEEP_PREP || stage == APP_RESET_DIAG_DEEP_SLEEP_PREP);
+    last_diag_stage = stage;
+}
 static int64_t esp_timer_get_time(void) { return now_us; }
 static bool bsp_battery_usb_connected(void) { return usb; }
 uint32_t app_mqtt_print_transition_sequence(void) { return print_sequence; }
@@ -142,8 +150,16 @@ int main(int argc, char **argv) {
     deferred(deferred_arg);
     bool abort_before=!strncmp(scenario,"queued-",7) || !strcmp(scenario,"lock-busy") || !strcmp(scenario,"adc-error") || !strcmp(scenario,"held");
     bool reboot=!strncmp(scenario,"late-",5) || strstr(scenario,"-error") || !strcmp(scenario,"gpio-low");
-    if (abort_before) assert(!stopped && !s_committed && cancelled==1 && !s_requested && !locked);
-    else if (reboot) assert(restarts==1 && deep_sleeps==0 && s_committed);
-    else assert(deep_sleeps==1 && restarts==0 && s_committed);
+    if (abort_before) {
+        assert(!stopped && !s_committed && cancelled==1 && !s_requested && !locked);
+        assert(last_diag_stage == APP_RESET_DIAG_BOOT_READY);
+    } else if (reboot) {
+        assert(restarts==1 && deep_sleeps==0 && s_committed);
+        bool preparation_failed = strstr(scenario,"-error") != NULL;
+        assert(last_diag_stage == (preparation_failed ? APP_RESET_DIAG_SHUTDOWN_ERROR : APP_RESET_DIAG_RESTART));
+    } else {
+        assert(deep_sleeps==1 && restarts==0 && s_committed);
+        assert(last_diag_stage == APP_RESET_DIAG_DEEP_SLEEP);
+    }
     return 0;
 }

@@ -12,6 +12,8 @@ idf_component_register(
          "app_update_menu.c"
          "app_update_policy.c"
          "app_poweroff.c"
+         "app_reset_diag.c"
+         "app_reset_menu.c"
          "app_boot.c"
          "app_printer.c"
          "app_config.c"

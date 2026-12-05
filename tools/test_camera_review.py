@@ -52,8 +52,9 @@ class CameraReviewTests(unittest.TestCase):
         station = function(station_policy.read_text(encoding='utf-8'), 'app_wifi_station_config') if station_policy.exists() else ''
         main = (ROOT / "main/main.c").read_text(encoding="utf-8")
         reader = re.search(r"typedef struct \{.*?\} camera_reader_t;", sources["camera"], re.S).group()
-        mqtt = sources["mqtt"][sources["mqtt"].index("static void sanitize_job"):sources["mqtt"].index("static void push_pushall")]
-        roster = "\n".join(function(sources["config"], name) for name in ["config_machine_count", "config_load_printers"])
+        mqtt = sources["mqtt"][sources["mqtt"].index("static void sanitize_job"):sources["mqtt"].index("static void reset_report")]
+        cloud_types = sources["provision"][sources["provision"].index("typedef struct {\n    char serial[sizeof"):
+                                           sources["provision"].index("static void clear_discovery")]
         for kind, replacements in {
             "power": {"ACTIVE_JOB": function(sources["mqtt"], "app_mqtt_has_active_job"),
                       "SEQUENCE": function(sources["mqtt"], "app_mqtt_print_transition_sequence"), "MQTT": mqtt,
@@ -88,11 +89,22 @@ class CameraReviewTests(unittest.TestCase):
                     "CONNECT": function(sources["camera"], "connect_camera")},
             "topology": {"MQTT": mqtt, "CLIENT_ID": function(sources["mqtt"], "make_client_id"),
                          "REFRESH": function(sources["printer"], "refresh_all")},
-            "settings": {"ROSTER": roster, "HELPERS": "\n".join(function(sources["provision"], name)
-                for name in ["hexval", "url_decode", "form_field", "json_str", "utf8_copy", "camera_repair_requested"]),
+            "settings": {"ROSTER": "\n".join(function(sources["config"], name)
+                for name in ["config_machine_count", "config_load_printers", "config_wifi_count"]),
+                "HELPERS": "\n".join(function(sources["provision"], name)
+                for name in ["hexval", "url_decode", "form_field", "read_body", "json_str", "json_start_chunks",
+                             "json_finish_chunks", "json_config_field", "utf8_copy", "printer_serial_valid",
+                             "camera_repair_requested", "parse_cloud_selection"]),
                 "READER": reader, "VERIFY": function(sources["camera"], "verify_certificate"),
                 "GET": function(sources["provision"], "camera_get_handler"),
-                "POST": function(sources["provision"], "camera_save_handler")},
+                "POST": function(sources["provision"], "camera_save_handler"),
+                "GET_CFG": function(sources["provision"], "cfg_handler"),
+                "SAVE_CFG": function(sources["provision"], "save_handler"),
+                "CLOUD_TYPES": cloud_types,
+                "DISCOVERY": "\n".join(function(sources["provision"], name)
+                for name in ["clear_discovery", "save_cloud_printers", "send_discovery", "discover_handler"])},
+            "roster": {"NVS_ROSTER": "\n".join(function(sources["config"], name) for name in [
+                "ensure_open", "config_machine_count", "config_load", "config_save", "config_wifi_count"])},
             "config": {"NAMESPACE": function(sources["camera_config"], "namespace_for"),
                        "LOAD": function(sources["camera_config"], "camera_config_load")},
             "wifi": {"STATION": station, "CONNECT": function(sources["wifi"], "connect_current"),
@@ -344,6 +356,13 @@ class CameraReviewTests(unittest.TestCase):
 
     def test_legacy_identity_survives_nvs_load_failure(self):
         self.run_case("settings", "load-error")
+
+    def test_eight_machine_forms_and_camera_settings(self):
+        for case in ["eight-manual", "eight-camera", "eight-select", "eight-discover"]:
+            self.run_case("settings", case)
+
+    def test_printer_roster_migrates_old_slots_and_clears_removed_machines(self):
+        self.run_case("roster", "migration")
 
 
 if __name__ == "__main__":

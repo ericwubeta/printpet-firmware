@@ -57,19 +57,21 @@ static lv_obj_t *s_scr;
 static lv_obj_t *s_pages[PAGE_MAX];
 static int s_pages_n;
 static int s_cur;
-static int s_midx;                 // 当前查看的机器下标(0..3)
+static int s_midx;                 // 当前查看的机器下标
 static int s_restore_slot = -1;    // Material page restore waits for topology data
 
 // ------------------------------------------------------------ 机器概览(多机列表)
+enum { OV_PAGE_SIZE = 4 };
 static bool s_ov_mode;      // true = 停留在机器列表(未进入详情)
 static int  s_ov_sel;       // 列表选中项
+static int s_ov_first;      // 当前卡片显示的首台机器下标，尚未填充时为 -1
 static lv_obj_t *s_ov_page;
-static lv_obj_t *s_ov_card[BAMBU_MACHINE_MAX];
-static lv_obj_t *s_ov_dot[BAMBU_MACHINE_MAX];
-static lv_obj_t *s_ov_name[BAMBU_MACHINE_MAX];
-static lv_obj_t *s_ov_pct[BAMBU_MACHINE_MAX];
-static lv_obj_t *s_ov_bar[BAMBU_MACHINE_MAX];
-static lv_obj_t *s_ov_state[BAMBU_MACHINE_MAX];
+static lv_obj_t *s_ov_card[OV_PAGE_SIZE];
+static lv_obj_t *s_ov_dot[OV_PAGE_SIZE];
+static lv_obj_t *s_ov_name[OV_PAGE_SIZE];
+static lv_obj_t *s_ov_pct[OV_PAGE_SIZE];
+static lv_obj_t *s_ov_bar[OV_PAGE_SIZE];
+static lv_obj_t *s_ov_state[OV_PAGE_SIZE];
 static int s_ov_bar_w;
 static int s_slot[PAGE_MAX];   // 0 progress, 8 camera, 1 temperature, 2..5 AMS, 9 external, 6 device
 static lv_timer_t *s_timer;
@@ -903,16 +905,8 @@ static void refresh_device(const bambu_state_t *st)
 
 // ------------------------------------------------------------ 刷新
 
-static void refresh_header(const bambu_state_t *st)
+static void refresh_clock_and_battery(void)
 {
-    // 云/网络状态点:绿=云在线 黄=连接中 红=本机 WiFi 未连 灰=离线
-    uint32_t dc;
-    if (!app_wifi_connected())                    dc = C_RED;
-    else if (st->cloud == BAMBU_CLOUD_ONLINE)     dc = C_GREEN;
-    else if (st->cloud == BAMBU_CLOUD_CONNECTING) dc = C_YELLOW;
-    else                                          dc = C_DIM;
-    lv_obj_set_style_bg_color(s_cloud_dot, lv_color_hex(dc), 0);
-
     // 实时时钟(SNTP 未同步显示 --:--)
     if (app_wifi_time_ready()) {
         time_t now = time(NULL);
@@ -923,14 +917,6 @@ static void refresh_header(const bambu_state_t *st)
         lv_label_set_text(s_time, ts);
     } else {
         lv_label_set_text(s_time, "--:--");
-    }
-
-    for (int i = 0; i < PAGE_MAX; i++) {
-        bool on = (i < s_pages_n);
-        if (i == s_cur) lv_obj_set_style_bg_color(s_dots[i], lv_color_hex(C_GREEN), 0);
-        else            lv_obj_set_style_bg_color(s_dots[i], lv_color_hex(C_LINE), 0);
-        if (on) lv_obj_remove_flag(s_dots[i], LV_OBJ_FLAG_HIDDEN);
-        else    lv_obj_add_flag(s_dots[i], LV_OBJ_FLAG_HIDDEN);
     }
 
     int soc = bsp_battery_soc();
@@ -951,6 +937,28 @@ static void refresh_header(const bambu_state_t *st)
     lv_obj_set_style_bg_color(s_bat_fill, lv_color_hex(fc), 0);
     if (bsp_battery_usb_connected()) lv_obj_remove_flag(s_bat_charge, LV_OBJ_FLAG_HIDDEN);
     else lv_obj_add_flag(s_bat_charge, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void refresh_header(const bambu_state_t *st)
+{
+    refresh_clock_and_battery();
+
+    // 云/网络状态点:绿=云在线 黄=连接中 红=本机 WiFi 未连 灰=离线
+    uint32_t dc;
+    if (!app_wifi_connected())                    dc = C_RED;
+    else if (st->cloud == BAMBU_CLOUD_ONLINE)     dc = C_GREEN;
+    else if (st->cloud == BAMBU_CLOUD_CONNECTING) dc = C_YELLOW;
+    else                                          dc = C_DIM;
+    lv_obj_set_style_bg_color(s_cloud_dot, lv_color_hex(dc), 0);
+    lv_obj_remove_flag(s_cloud_dot, LV_OBJ_FLAG_HIDDEN);
+
+    for (int i = 0; i < PAGE_MAX; i++) {
+        bool on = (i < s_pages_n);
+        if (i == s_cur) lv_obj_set_style_bg_color(s_dots[i], lv_color_hex(C_GREEN), 0);
+        else            lv_obj_set_style_bg_color(s_dots[i], lv_color_hex(C_LINE), 0);
+        if (on) lv_obj_remove_flag(s_dots[i], LV_OBJ_FLAG_HIDDEN);
+        else    lv_obj_add_flag(s_dots[i], LV_OBJ_FLAG_HIDDEN);
+    }
 }
 
 static void refresh_all(void)
@@ -1045,11 +1053,22 @@ static void tick_once(lv_timer_t *t)
 }
 
 // ------------------------------------------------------------ 机器概览实现
-// 多机列表页:2台=大卡 / 3台=中卡 / 4台=紧凑卡,关键进度信息常驻。
+// 多机列表每页四台，两页共用同一组紧凑卡。2、3 台保留加大的单页布局。
 // 单机时跳过本页,直接进详情(与旧行为一致)。
+
+static int ov_rows(int count)
+{
+    return count < OV_PAGE_SIZE ? count : OV_PAGE_SIZE;
+}
 
 static void ov_build(void)
 {
+    // The status of each printer belongs to its card while the overview is visible.
+    lv_obj_add_flag(s_cloud_dot, LV_OBJ_FLAG_HIDDEN);
+    for (int i = 0; i < PAGE_MAX; i++) lv_obj_add_flag(s_dots[i], LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_style_bg_color(s_bar, lv_color_hex(C_PANEL), 0);
+    lv_obj_set_style_text_color(s_bar_lbl, lv_color_hex(C_DIM), 0);
+
     s_ov_page = lv_obj_create(s_scr);
     lv_obj_remove_flag(s_ov_page, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_pos(s_ov_page, 0, PAGE_Y);
@@ -1058,9 +1077,8 @@ static void ov_build(void)
     lv_obj_set_style_border_width(s_ov_page, 0, 0);
     lv_obj_set_style_pad_all(s_ov_page, 0, 0);
 
-    int n = app_mqtt_machine_count();
-    if (n < 1) n = 1;
-    if (n > BAMBU_MACHINE_MAX) n = BAMBU_MACHINE_MAX;
+    s_ov_first = -1;
+    int n = ov_rows(app_mqtt_machine_count());
 
     // 分档布局:卡高/间距按机器数取,整体宽松不挤
     int card_h, gap, top = 10;
@@ -1092,11 +1110,10 @@ static void ov_build(void)
         lv_obj_set_style_radius(s_ov_bar[i], 3, 0);
         // 状态 + 剩余(左下)
         s_ov_state[i] = label(s_ov_card[i], &font_zh14, C_DIM, LV_TEXT_ALIGN_LEFT);
-        lv_obj_set_pos(s_ov_state[i], 12, bar_y + 12);
+        lv_obj_set_pos(s_ov_state[i], 12, bar_y + (n == 4 ? 9 : 12));
         lv_obj_set_width(s_ov_state[i], 200);
         lv_label_set_long_mode(s_ov_state[i], LV_LABEL_LONG_DOT);
     }
-    lv_obj_add_flag(s_ov_page, LV_OBJ_FLAG_HIDDEN);
 }
 
 // 状态文字与颜色:RUNNING=打印中/PAUSE=已暂停/FINISH=已完成/FAILED=失败/IDLE=空闲
@@ -1120,22 +1137,38 @@ static uint32_t ov_state_text(const bambu_state_t *st, char *out, int n)
 
 static void ov_refresh(void)
 {
-    int n = app_mqtt_machine_count();
-    if (n < 1) n = 1;
-    if (n > BAMBU_MACHINE_MAX) n = BAMBU_MACHINE_MAX;
+    refresh_clock_and_battery();
+    int count = app_mqtt_machine_count();
+    int first = (s_ov_sel / OV_PAGE_SIZE) * OV_PAGE_SIZE;
+    int n = ov_rows(count - first);
+    if (first != s_ov_first) {
+        s_ov_first = first;
+        // The configured roster is fixed while monitoring. Reuse the mounted cards on a page change.
+        for (int i = 0; i < ov_rows(count); i++) {
+            if (i < n) lv_obj_remove_flag(s_ov_card[i], LV_OBJ_FLAG_HIDDEN);
+            else lv_obj_add_flag(s_ov_card[i], LV_OBJ_FLAG_HIDDEN);
+        }
+        if (count > OV_PAGE_SIZE) {
+            int pages = (count + OV_PAGE_SIZE - 1) / OV_PAGE_SIZE;
+            lv_label_set_text_fmt(s_bar_lbl, "多机总览  %d/%d", first / OV_PAGE_SIZE + 1, pages);
+        } else {
+            lv_label_set_text(s_bar_lbl, "多机总览");
+        }
+    }
 
     for (int i = 0; i < n; i++) {
+        int machine = first + i;
         bambu_state_t st;
-        app_mqtt_snapshot(i, &st);
+        app_mqtt_snapshot(machine, &st);
 
         // 名称:自定义名优先,否则"N号机";右侧再带 #尾4 便于区分
         char nm[40];
-        const char *cust = app_mqtt_name(i);
-        const char *snv = app_mqtt_sn(i);
+        const char *cust = app_mqtt_name(machine);
+        const char *snv = app_mqtt_sn(machine);
         int selen = snv ? (int)strlen(snv) : 0;
         const char *tail = (selen >= 4) ? snv + selen - 4 : (snv ? snv : "");
         if (cust && cust[0]) snprintf(nm, sizeof(nm), "%s #%s", cust, tail);
-        else                 snprintf(nm, sizeof(nm), "%d号机 #%s", i + 1, tail);
+        else                 snprintf(nm, sizeof(nm), "%d号机 #%s", machine + 1, tail);
         lv_label_set_text(s_ov_name[i], nm);
 
         // 状态与进度
@@ -1153,7 +1186,7 @@ static void ov_refresh(void)
         }
 
         // 选中高亮(绿框),HMS 机器红框
-        bool sel = (i == s_ov_sel);
+        bool sel = (machine == s_ov_sel);
         uint32_t border = sel ? C_GREEN : (st.hms_count > 0 ? C_RED : C_LINE);
         lv_obj_set_style_border_width(s_ov_card[i], sel ? 2 : 1, 0);
         lv_obj_set_style_border_color(s_ov_card[i], lv_color_hex(border), 0);

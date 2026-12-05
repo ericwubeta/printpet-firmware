@@ -14,9 +14,12 @@
 #include <string.h>
 
 static int machine_count;
+static bool sparse_roster;
 static unsigned sent;
 static unsigned subscriptions;
-static unsigned sent_by_machine[4];
+static unsigned sent_by_machine[BAMBU_MACHINE_MAX];
+static unsigned subscribed_by_machine[BAMBU_MACHINE_MAX];
+static unsigned client_initializations;
 static unsigned char client_token;
 static unsigned char mutex_token;
 static esp_event_handler_t event_handler;
@@ -66,14 +69,16 @@ bool config_load_printers(device_config_t *config)
     strcpy(config->bambu_uid, "123");
     strcpy(config->bambu_token, "host-fixture-token");
     for (int i = 0; i < machine_count; i++) {
-        snprintf(config->bambu_sn[i], sizeof(config->bambu_sn[i]), "CORE-HOST-%d", i + 1);
-        snprintf(config->bambu_name[i], sizeof(config->bambu_name[i]), "Fixture%d", i + 1);
+        int slot = sparse_roster && i == 1 ? CFG_MACHINE_MAX - 1 : i;
+        snprintf(config->bambu_sn[slot], sizeof(config->bambu_sn[slot]), "CORE-HOST-%d", i + 1);
+        snprintf(config->bambu_name[slot], sizeof(config->bambu_name[slot]), "Fixture%d", i + 1);
     }
     return true;
 }
 
 esp_mqtt_client_handle_t esp_mqtt_client_init(const esp_mqtt_client_config_t *config)
 {
+    client_initializations++;
     assert(config->broker.address.transport == MQTT_TRANSPORT_OVER_SSL);
     assert(config->broker.address.port == 8883);
     assert(!strcmp(config->credentials.username, "u_123"));
@@ -111,7 +116,7 @@ static int topic_machine(const char *topic, const char *suffix)
 int esp_mqtt_client_subscribe(esp_mqtt_client_handle_t client, const char *topic, int qos)
 {
     assert(client == &client_token && qos == 0);
-    topic_machine(topic, "report");
+    subscribed_by_machine[topic_machine(topic, "report")]++;
     return (int)++subscriptions;
 }
 int esp_mqtt_client_publish(esp_mqtt_client_handle_t client, const char *topic, const char *data,
@@ -150,8 +155,9 @@ static bambu_state_t report(int index, const char *payload)
 static void exercise(int count)
 {
     machine_count = count;
-    sent = subscriptions = 0;
+    sent = subscriptions = client_initializations = 0;
     memset(sent_by_machine, 0, sizeof(sent_by_machine));
+    memset(subscribed_by_machine, 0, sizeof(subscribed_by_machine));
     app_mqtt_start();
     assert(app_mqtt_machine_count() == count);
     assert(timer_period == 30000000ULL);
@@ -180,9 +186,118 @@ static void exercise(int count)
     assert(state.cloud == BAMBU_CLOUD_CONNECTING);
     fire(MQTT_EVENT_CONNECTED, NULL);
     assert(sent == (unsigned)(count * 4) && subscriptions == (unsigned)(count * 2));
+    assert(client_initializations == 1);
+    for (int i = 0; i < count; i++) {
+        assert(subscribed_by_machine[i] == 2 && sent_by_machine[i] == 4);
+    }
     app_mqtt_stop();
     assert(timer_period == 0);
     printf("PASS: %d printers, connect/manual/timer/reconnect emit only pushall; telemetry retained\n", count);
+}
+
+static int full_report(char *payload, int total, int progress)
+{
+    const char end[] = "\"}}";
+    int head = snprintf(payload, (size_t)total + 1,
+        "{\"print\":{\"gcode_state\":\"RUNNING\",\"mc_percent\":%d,"
+        "\"mc_remaining_time\":21,\"nozzle_temper\":210,\"bed_temper\":60,"
+        "\"ams\":{\"tray_now\":0,\"ams\":[{\"tray\":[{\"tray_type\":\"PLA\",\"remain\":74}]}]},"
+        "\"padding\":\"", progress);
+    int padding = total - head - ((int)sizeof(end) - 1);
+    assert(head > 0 && padding > 0);
+    memset(payload + head, 'a', (size_t)padding);
+    memcpy(payload + head + padding, end, sizeof(end));
+    return total;
+}
+
+static void report_fragment(int machine, char *payload, int total, int offset, int size,
+                            bool with_topic)
+{
+    char topic[48];
+    snprintf(topic, sizeof(topic), "device/CORE-HOST-%d/report", machine + 1);
+    esp_mqtt_event_t event = {
+        .topic = with_topic ? topic : NULL, .topic_len = with_topic ? (int)strlen(topic) : 0,
+        .data = payload + offset, .data_len = size, .total_data_len = total,
+        .current_data_offset = offset,
+    };
+    fire(MQTT_EVENT_DATA, &event);
+}
+
+static bambu_state_t snapshot(int machine)
+{
+    bambu_state_t state;
+    app_mqtt_snapshot(machine, &state);
+    return state;
+}
+
+static void exercise_fragmented_reports(void)
+{
+    machine_count = BAMBU_MACHINE_MAX;
+    int last = machine_count - 1;
+    app_mqtt_start();
+    fire(MQTT_EVENT_CONNECTED, NULL);
+    report(last, "{\"print\":{\"mc_percent\":29}}");
+    char packet[18 * 1024 + 2];
+    const int first = 12 * 1024, middle = 4096;
+    int total = full_report(packet, 18 * 1024, 73);
+
+    report_fragment(last, packet, total, 0, first, true);
+    assert(snapshot(last).pct == 29);
+    report_fragment(last, packet, total, first, middle, false);
+    assert(snapshot(last).pct == 29);
+    report_fragment(last, packet, total, first + middle, total - first - middle, false);
+    bambu_state_t state = snapshot(last);
+    assert(state.pct == 73 && state.ams_count == 1 && state.ams[0].tray[0].tray_pct == 74);
+    assert(snapshot(0).pct == 0);
+
+    // A fresh packet after an interrupted receive must start its own snapshot.
+    total = full_report(packet, 18 * 1024, 39);
+    report_fragment(last, packet, total, 0, first, true);
+    fire(MQTT_EVENT_DISCONNECTED, NULL);
+    fire(MQTT_EVENT_CONNECTED, NULL);
+    report(0, "{\"print\":{\"mc_percent\":88}}");
+    assert(snapshot(0).pct == 88 && snapshot(last).pct == 73);
+
+    // A fragment sequence above the configured bound leaves the snapshot readable.
+    total = full_report(packet, 18 * 1024 + 1, 95);
+    report_fragment(last, packet, total, 0, first, true);
+    report_fragment(last, packet, total, first, total - first, false);
+    assert(snapshot(last).pct == 73);
+    app_mqtt_stop();
+    puts("PASS: fragmented full reports update once after completion; interrupted and oversized reports retain the prior snapshot");
+}
+
+static void exercise_eight_reporting(void)
+{
+    machine_count = BAMBU_MACHINE_MAX;
+    app_mqtt_start();
+    fire(MQTT_EVENT_CONNECTED, NULL);
+    char packet[11401];
+    for (int round = 0; round < 1000; round++) {
+        for (int i = 0; i < machine_count; i++) {
+            int progress = (round + 7 * i) % 101;
+            full_report(packet, 11400, progress);
+            bambu_state_t state = report(i, packet);
+            assert(state.pct == progress && state.nozzle_t == 210 && state.bed_t == 60);
+            assert(state.ams_count == 1 && state.ams[0].tray[0].tray_pct == 74);
+        }
+        for (int i = 0; i < machine_count; i++) {
+            assert(snapshot(i).pct == (round + 7 * i) % 101);
+        }
+    }
+    app_mqtt_stop();
+    printf("PASS: %d intact 11.4 KB reports across %d printers, isolated snapshots\n",
+           1000 * machine_count, machine_count);
+}
+
+static void exercise_sparse_roster(void)
+{
+    sparse_roster = true;
+    exercise(2);
+    assert(!strcmp(app_mqtt_sn(1), "CORE-HOST-2"));
+    assert(!strcmp(app_mqtt_name(1), "Fixture2"));
+    sparse_roster = false;
+    puts("PASS: older printer rosters with empty slots preserve serial and nickname pairing");
 }
 
 static void exercise_external_spools(void)
@@ -267,7 +382,10 @@ int main(void)
 {
     app_mqtt_request_now(0);
     assert(sent == 0);
-    for (int count = 1; count <= 4; count++) exercise(count);
+    for (int count = 1; count <= BAMBU_MACHINE_MAX; count++) exercise(count);
+    exercise_fragmented_reports();
+    exercise_eight_reporting();
+    exercise_sparse_roster();
     exercise_external_spools();
     exercise_update_idle();
     return 0;

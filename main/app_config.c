@@ -17,11 +17,7 @@ static bool s_open = false;
 static esp_err_t ensure_open(void) {
     if (s_open) return ESP_OK;
     esp_err_t r = nvs_flash_init();
-    if (r == ESP_ERR_NVS_NO_FREE_PAGES ||
-        r == ESP_ERR_NVS_NEW_VERSION_FOUND) {
-        ESP_ERROR_CHECK(nvs_flash_erase());
-        r = nvs_flash_init();
-    }
+    if (r != ESP_OK) return r;
     // 不依赖 ESP_ERR_NVS_ALREADY_OPENED(部分 IDF 版本无此宏):
     // 直接打开命名空间,能打开即说明 NVS 已可用。
     r = nvs_open(CFG_NVS_NS, NVS_READWRITE, &s_handle);
@@ -57,7 +53,7 @@ bool config_load(device_config_t *cfg) {
         nvs_get_str(s_handle, "wifi_pass", cfg->wifi_pass[0], &n);
     }
 
-    // 打印机列表:sn0..sn3 / name0..name3。兼容旧单机数据:bambu_sn 单键 → 槽 0。
+    // 原四槽键不变，新槽使用 sn4..sn7 和 nm4..nm7。
     for (int i = 0; i < CFG_MACHINE_MAX; i++) {
         char key[8];
         snprintf(key, sizeof(key), "sn%d", i);
@@ -67,7 +63,7 @@ bool config_load(device_config_t *cfg) {
         n = sizeof(cfg->bambu_name[i]);
         nvs_get_str(s_handle, key, cfg->bambu_name[i], &n);
     }
-    if (!cfg->bambu_sn[0][0]) {   // 老数据迁移
+    if (config_machine_count(cfg) == 0) {   // 只在没有任何新格式槽位时读取旧单机键
         n = sizeof(cfg->bambu_sn[0]);
         nvs_get_str(s_handle, "bambu_sn", cfg->bambu_sn[0], &n);
     }

@@ -1,17 +1,17 @@
 // main/app_config.h —— 设备配置(NVS 持久化)。
 //
 // WiFi / 拓竹账号运行时可配置,存 NVS,供配网写入、app_wifi/app_mqtt 读取。
-// 多机支持:同一拓竹账号下最多 4 台打印机,每台可自定义名称(如"书房X1C")。
+// 多机支持:同一拓竹账号下最多 8 台打印机,每台可自定义名称(如"书房X1C")。
 #pragma once
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
 #define CFG_NVS_NS "aipass"          // NVS 命名空间
-#define CFG_MACHINE_MAX 4            // 同账号最多 4 台打印机
+#define CFG_MACHINE_MAX 8            // 同账号最多 8 台打印机
 #define CFG_WIFI_MAX 3               // 最多存 3 组 WiFi(家里 + 手机热点 + 备用)
 
-// 设备配置:WiFi(多组) + 拓竹账号 + 打印机列表(1..4 台)。
+// 设备配置:WiFi(多组) + 拓竹账号 + 打印机列表。
 typedef struct {
     char wifi_ssid[CFG_WIFI_MAX][33];
     char wifi_pass[CFG_WIFI_MAX][65];

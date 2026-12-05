@@ -25,6 +25,8 @@
 #include "app_update.h"
 #include "app_update_menu.h"
 #include "app_poweroff.h"
+#include "app_reset_diag.h"
+#include "app_reset_menu.h"
 #include "font_zh.h"
 #include "lvgl.h"
 #include "esp_log.h"
@@ -111,6 +113,7 @@ static void screen_wake(void)
     s_screen_off = false;
     s_key_wake_pending = false;
     s_last_screen_activity_us = esp_timer_get_time();
+    app_reset_diag_note(APP_RESET_DIAG_SCREEN_ON, bsp_battery_usb_connected(), -1, -1);
     if (s_active == 0) app_printer_show_update_notice();
     bsp_lvgl_unlock();
     ESP_LOGI(TAG, "按键唤醒,亮屏");
@@ -136,6 +139,7 @@ static void screen_off_tick(void *arg)
     bsp_display_backlight(0);
     // 熄屏后停掉 LVGL 的 5ms tick 与全部 lv_timer,CPU 才有连续空闲进入 light sleep。
     bsp_lvgl_set_suspended(true);
+    app_reset_diag_note(APP_RESET_DIAG_SCREEN_OFF, bsp_battery_usb_connected(), -1, -1);
 #if CONFIG_PM_ENABLE
     if (s_awake_lock) esp_pm_lock_release(s_awake_lock);   // 画面已冻结,允许入睡
 #endif
@@ -163,6 +167,9 @@ static bool screen_off_on_key(bsp_btn_ev_t ev)
     if (!app_poweroff_activity()) return true;
     s_last_screen_activity_us = esp_timer_get_time();
     if (s_screen_off) {
+        if (!s_key_wake_pending) {
+            app_reset_diag_note(APP_RESET_DIAG_KEY_WAKE, bsp_battery_usb_connected(), -1, -1);
+        }
         s_key_wake_pending = true;
         // Consume the entire wake gesture even if rendering resumes later
         // through the pending-request retry rather than this callback.
@@ -195,13 +202,14 @@ static bool screen_off_on_key(bsp_btn_ev_t ev)
     return false;
 }
 
-enum { UPDATE_MENU_INDEX = 3 };
+enum { UPDATE_MENU_INDEX = 3, RESET_MENU_INDEX = 4 };
 
 static const demo_entry_t DEMOS[] = {
     { "打印机", app_printer_enter,   app_printer_exit,   app_printer_key },
     { "配网",   app_provision_enter, app_provision_exit, app_provision_key },
     { "切网",   app_wifi_menu_enter, app_wifi_menu_exit, app_wifi_menu_key },
     [UPDATE_MENU_INDEX] = { "检查更新", app_update_menu_enter, app_update_menu_exit, app_update_menu_key },
+    [RESET_MENU_INDEX] = { "重启测试", app_reset_menu_enter, app_reset_menu_exit, NULL },
 };
 #define DEMO_COUNT (sizeof(DEMOS) / sizeof(DEMOS[0]))
 
@@ -233,8 +241,8 @@ static void menu_build(void) {
     s_menu_scr = ui_pixel_screen_create(APP_PRODUCT_NAME);
 
     for (size_t i = 0; i < DEMO_COUNT; i++) {
-        int y = 53 + (int)i * 54;
-        s_cards[i] = ui_pixel_panel_create(s_menu_scr, 63, y, 114, 42, UI_PAPER);
+        int y = 50 + (int)i * 46;
+        s_cards[i] = ui_pixel_panel_create(s_menu_scr, 63, y, 114, 38, UI_PAPER);
         s_rows[i] = lv_label_create(s_cards[i]);
         lv_obj_set_style_text_font(s_rows[i], &font_zh14, 0);
         lv_obj_set_style_text_align(s_rows[i], LV_TEXT_ALIGN_CENTER, 0);
@@ -269,7 +277,7 @@ static void on_key(bsp_btn_t btn, bsp_btn_ev_t ev, void *user) {
             }
             DEMOS[s_active].exit();
             enter_menu();
-        } else {
+        } else if (DEMOS[s_active].key) {
             DEMOS[s_active].key(btn, ev);
         }
     } else if (s_menu_scr && ev == BSP_BTN_CLICK) {
@@ -326,7 +334,7 @@ void app_main(void) {
     extern void camera_geometry_selftest(void);
     camera_geometry_selftest();
 #endif
-    ESP_LOGI(TAG, APP_PRODUCT_NAME " starting on " APP_HARDWARE_NAME);
+    ESP_LOGI(TAG, APP_PRODUCT_NAME " " FW_VERSION " starting on " APP_HARDWARE_NAME);
     esp_sleep_wakeup_cause_t wake_cause = esp_sleep_get_wakeup_cause();
     ESP_LOGI(TAG, "Boot wake=%s", wake_cause == ESP_SLEEP_WAKEUP_GPIO ? "button" :
              wake_cause == ESP_SLEEP_WAKEUP_TIMER ? "timer" : "reset");
@@ -350,10 +358,15 @@ void app_main(void) {
     s_ok[1] = true;                                        // 配网页常驻可用(修:原来进不去)
     s_ok[2] = true;                                        // 切网页:依赖已保存 WiFi 列表
     s_ok[UPDATE_MENU_INDEX] = true;
+    s_ok[RESET_MENU_INDEX] = true;
     bsp_audio_init();                                       // 提示音(完成/失败/HMS)
     bsp_battery_init();                                     // 状态栏电量
 
     s_needs_provisioning = app_provision_needed();
+    app_reset_diag_init();
+    // Read the gauge once at boot. Screen and key callbacks only use the cached sample.
+    app_reset_diag_note(APP_RESET_DIAG_BOOT_READY, bsp_battery_usb_connected(),
+                        bsp_battery_mv(), bsp_battery_soc());
     app_update_init();
     // Wi-Fi scanning can block. Keep it on the main task while LVGL plays the animation.
     if (bsp_lvgl_lock(1000)) {

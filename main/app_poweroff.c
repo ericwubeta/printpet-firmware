@@ -1,4 +1,5 @@
 #include "app_poweroff.h"
+#include "app_reset_diag.h"
 #include "app_screen_policy.h"
 #include "app_camera.h"
 #include "app_mqtt.h"
@@ -65,6 +66,7 @@ static void poweroff_task(void *arg) {
     portEXIT_CRITICAL(&s_guard);
     if (!safe) { bsp_lvgl_unlock(); goto cancelled; }
 
+    app_reset_diag_note(APP_RESET_DIAG_DEEP_SLEEP_PREP, false, -1, -1);
     ESP_LOGI(TAG, "Battery idle screen-off timeout; preparing deep sleep");
     // Run teardown in this task, never in the shared esp_timer callback. After
     // commit, failures restart the application rather than leave dead inputs.
@@ -105,15 +107,18 @@ static void poweroff_task(void *arg) {
     portEXIT_CRITICAL(&s_guard);
     if (activity || level != 1 || gpio_get_level(BSP_BTN_GPIO) != 1 || bsp_battery_usb_connected() ||
         app_mqtt_has_active_job() || app_mqtt_print_transition_sequence() != request.print_sequence) {
+        app_reset_diag_note(APP_RESET_DIAG_RESTART, bsp_battery_usb_connected(), -1, -1);
         ESP_LOGI(TAG, "Activity arrived during shutdown; restarting");
         esp_restart();
         return;
     }
+    app_reset_diag_note(APP_RESET_DIAG_DEEP_SLEEP, false, -1, -1);
     ESP_LOGI(TAG, "Deep sleep; press any key to restart");
     esp_deep_sleep_start();
     return;
 
 restart:
+    app_reset_diag_note(APP_RESET_DIAG_SHUTDOWN_ERROR, bsp_battery_usb_connected(), -1, -1);
     ESP_LOGE(TAG, "Shutdown preparation failed: %s; restarting", esp_err_to_name(err));
     esp_restart();
     return;

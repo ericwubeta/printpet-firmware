@@ -1,6 +1,6 @@
-# PrintPet Core 1.6.4 完整安装／恢复包
+# PrintPet Core 1.6.5 完整安装／恢复包
 
-本版增加版本检查和 30 秒自动息屏。安装包沿用原厂身份区保护布局。[更新说明](RELEASE_CORE_1.6.4.md)
+本版修复多机总览并支持同账号选择最多八台、每页四台。安装包沿用原厂身份区保护布局。[更新说明](RELEASE_CORE_1.6.5.md)
 
 适用：FoloToy AI Passport，ESP32-C3、8MiB Flash、无PSRAM。它是社区固件，不是厂商官方固件。
 
@@ -33,7 +33,7 @@
 
 升级后首次使用相机：长按OK回菜单，进入配网，展开Camera (optional)，逐机填写打印机IP/主机名和8位LAN访问码；它与云账号Token不同。保存后重启，从进度页按下进入相机页。无需相机的用户可不填写。首次连接按打印机序列号核对并保存证书指纹；只有确认需要重新信任证书时才选择重新配对。普通IP或访问码修改保留原指纹。
 
-未检测到 USB、没有已知活动任务且连续息屏 10 分钟会进入深睡，需要实体按键开机。USB 主机检测可能无法识别普通充电头或充电宝。[相机兼容说明](https://github.com/ericwubeta/printpet-firmware/blob/v1.6.4/docs/CAMERA_UI.md)
+未检测到 USB、没有已知活动任务且连续息屏 10 分钟会进入深睡，需要实体按键开机。USB 主机检测可能无法识别普通充电头或充电宝。如果电池供电时息屏不到十分钟就重播开机动画，可长按 OK 返回主菜单并查看「重启测试」。多机详情需要先长按返回总览，再长按一次。 [相机兼容说明](https://github.com/ericwubeta/printpet-firmware/blob/v1.6.5/docs/CAMERA_UI.md)
 
 ## 误刷后的限制
 
@@ -41,12 +41,12 @@
 
 ## 验证边界
 
-1.6.4 的完整 ZIP 通过离线校验以及模拟安装和升级。这份应用未在实机刷写。校验值见[本版 Release](https://github.com/ericwubeta/printpet-firmware/releases/tag/v1.6.4)。
+1.6.5 的完整 ZIP 通过离线校验以及模拟安装和升级。实机测试使用带本地标识的同功能构建。测试范围见[发布说明](RELEASE_CORE_1.6.5.md)，校验值见[本版 Release](https://github.com/ericwubeta/printpet-firmware/releases/tag/v1.6.5)。
 
 ## 产品区别
 
-Core 1.6.4 提供简洁监控和可选相机预览，Spirit 2.0.6 提供六位精灵、状态动作和语音。两者均为只读监控。根据设备上现有的分区和引导选择安装方式。
+Core 1.6.5 提供分页监控和可选相机预览，Spirit 2.0.6 提供六位精灵、状态动作和语音。两者均为只读监控。根据设备上现有的分区和引导选择安装方式。
 
 Spirit 2.0.1沿用此前本地2.2.0六角色功能重新编号，并非退回早期同号实验代码。芙宁娜/胡桃为《原神》/米哈游非官方同人形象；相关声音为AI克隆合成、非商用，原作中文演绎为钱琛/陶典，不暗示官方或演员背书。
 
-对应源码见 [v1.6.4](https://github.com/ericwubeta/printpet-firmware/tree/v1.6.4)。包内附 `LICENSE`、`LICENSING.md`、`LICENSES/MIT.txt`。
+对应源码见 [v1.6.5](https://github.com/ericwubeta/printpet-firmware/tree/v1.6.5)。包内附 `LICENSE`、`LICENSING.md`、`LICENSES/MIT.txt`。

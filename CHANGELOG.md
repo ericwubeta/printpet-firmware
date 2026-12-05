@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented here.
 
+## v1.6.5 — 2026-12-05 (PrintPet Core)
+
+- Restore the multi-printer overview and page through up to eight printers with at most four cards per page.
+- Extend provisioning and persisted settings to eight devices, preserve selected devices during upgrade and reassemble fragmented MQTT status reports.
+- Add the reset diagnostic screen with the last available reset reason, screen phase and power status.
+
+See the [release notes](docs/RELEASE_CORE_1.6.5.md) for validation scope and the complete installation package.
+
 ## v1.6.1 — 2026-11-15 (PrintPet Core)
 
 - Search all channels and prefer signal strength for a saved SSID, including a single configured mesh/extender network. Previously fast scan could stop at the first matching weak AP.

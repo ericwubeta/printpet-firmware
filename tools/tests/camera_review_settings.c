@@ -3,6 +3,8 @@
 #include "app_camera_config.h"
 #include "app_camera.h"
 #include "camera_geometry.h"
+#define STRINGIFY_NUM(n) STRINGIFY_NUM_IMPL(n)
+#define STRINGIFY_NUM_IMPL(n) #n
 #define JSON_LIMIT 1024
 typedef void esp_tls_t;
 typedef struct { int unused; } mbedtls_md5_context;
@@ -31,11 +33,39 @@ static camera_config_t saved_camera;
 static camera_config_t loaded_camera;
 static bool paired;
 static bool camera_load_ok=true, camera_save_ok=true;
-static int saves, restarts;
-typedef struct { int content_len; const char *body; char response[SBUF]; } httpd_req_t;
-static int read_body(httpd_req_t *req, char *out, int size) { strlcpy(out,req->body,size); return req->content_len; }
+static int saves, restarts, config_saves;
+typedef struct { int content_len, read; const char *body; size_t written; char response[6500]; } httpd_req_t;
+typedef void lv_obj_t;
+static lv_obj_t *s_status;
+static bool bsp_lvgl_lock(int timeout) { return true; }
+static void bsp_lvgl_unlock(void) {}
+static void lv_label_set_text(lv_obj_t *object, const char *text) {}
+static unsigned lv_color_hex(unsigned hex) { return hex; }
+static void lv_obj_set_style_text_color(lv_obj_t *object, unsigned color, unsigned part) {}
+static const char *TAG = "provision";
+static int httpd_req_recv(httpd_req_t *req, char *out, size_t size) {
+    assert(size <= (size_t)(req->content_len - req->read));
+    size_t got = size > 31 ? 31 : size;
+    memcpy(out, req->body + req->read, got);
+    req->read += (int)got;
+    return (int)got;
+}
+static void httpd_resp_set_type(httpd_req_t *req, const char *type) { assert(strstr(type, "application/json")); }
+static void httpd_resp_set_hdr(httpd_req_t *req, const char *key, const char *value) {
+    assert(!strcmp(key, "Cache-Control") && !strcmp(value, "no-store"));
+}
+static esp_err_t httpd_resp_send_chunk(httpd_req_t *req, const char *value, size_t size) {
+    assert(req->written + size < sizeof(req->response));
+    if (value) memcpy(req->response + req->written, value, size);
+    else assert(!size);
+    req->written += size;
+    req->response[req->written] = 0;
+    return ESP_OK;
+}
 static void send_json(httpd_req_t *req, const char *json) { strlcpy(req->response,json,sizeof(req->response)); }
 static void schedule_restart(int ms) { restarts++; }
+bool config_save(const device_config_t *in) { nvs_config = *in; config_saves++; return true; }
+void config_mark_provisioned(void) {}
 bool camera_config_load(const char *serial, camera_config_t *out) {
     *out=loaded_camera;
     if (!camera_load_ok) { memset(out,0,sizeof(*out)); return false; }
@@ -49,8 +79,146 @@ bool camera_config_save(const char *serial, const camera_config_t *cfg) {
 /* @HELPERS@ */
 /* @GET@ */
 /* @POST@ */
+/* @GET_CFG@ */
+/* @SAVE_CFG@ */
+#ifdef _MSC_VER
+#pragma warning(push)
+#pragma warning(disable: 4200) // C11 flexible array in the production discovery record.
+#endif
+/* @CLOUD_TYPES@ */
+#ifdef _MSC_VER
+#pragma warning(pop)
+#endif
+/* @DISCOVERY@ */
+
+static void verify_eight_manual(void) {
+    strlcpy(nvs_config.wifi_ssid[2], "Fixture WiFi", sizeof(nvs_config.wifi_ssid[2]));
+    char token[257];
+    memset(token, 0x1f, sizeof(token) - 1);
+    token[sizeof(token) - 1] = 0;
+    char body[2600] = "uid=11111111111111111111111111111111&token=";
+    size_t length = strlen(body);
+    for (int i = 0; i < 256; i++) {
+        memcpy(body + length, "%1F", 3);
+        length += 3;
+    }
+    for (int i = 1; i <= CFG_MACHINE_MAX; i++) {
+        char row[210];
+        int used = snprintf(row, sizeof(row), "&sn%d=", i);
+        for (int j = 0; j < 32; j++) {
+            memcpy(row + used, j == 31 ? "%31" : "%41", 3);
+            used += 3;
+        }
+        row[used - 1] = (char)('0' + i);
+        used += snprintf(row + used, sizeof(row) - used, "&name%d=", i);
+        for (int j = 0; j < 16; j++) {
+            memcpy(row + used, j % 2 ? "%22" : "%5C", 3);
+            used += 3;
+        }
+        assert(length + (size_t)used < sizeof(body));
+        memcpy(body + length, row, (size_t)used);
+        length += (size_t)used;
+    }
+    body[length] = 0;
+    assert(strlen(body) > 1900);
+    httpd_req_t save = {.body = body, .content_len = (int)strlen(body)};
+    assert(save_handler(&save) == ESP_OK && !strcmp(save.response, "{\"ok\":1}"));
+    assert(config_saves == 1 && restarts == 1 && config_machine_count(&nvs_config) == CFG_MACHINE_MAX);
+    assert(strlen(nvs_config.bambu_sn[7]) == 32 && nvs_config.bambu_sn[7][31] == '8');
+    assert(!strcmp(nvs_config.bambu_token, token));
+    assert(!strcmp(nvs_config.wifi_ssid[2], "Fixture WiFi"));
+    httpd_req_t cfg = {0};
+    assert(cfg_handler(&cfg) == ESP_OK && strlen(cfg.response) > SBUF);
+    assert(strstr(cfg.response, "\"limit\":8") && strstr(cfg.response, "\"sn8\":\"") && strstr(cfg.response, "\"name8\":\""));
+    assert(strstr(cfg.response, "\\u001f"));
+    assert(cfg.response[strlen(cfg.response) - 1] == '}');
+    const char *invalid[] = {"uid=1&token=x&sn1=ONE&sn8=ONE", "uid=1&token=x&sn8=ONE%00",
+                             "uid=1&token=x&forgotten_sn8=ONE", "uid=1&token=x&sn8=ONE&name8=12345678901234567"};
+    for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); i++) {
+        httpd_req_t bad = {.body = invalid[i], .content_len = (int)strlen(invalid[i])};
+        assert(save_handler(&bad) == ESP_OK && strstr(bad.response, "\"err\""));
+        assert(config_saves == 1 && restarts == 1 && config_machine_count(&nvs_config) == CFG_MACHINE_MAX);
+    }
+    const char *reduce = "uid=11&token=keep&sn8=ONLY8&name8=Retained";
+    httpd_req_t update = {.body = reduce, .content_len = (int)strlen(reduce)};
+    assert(save_handler(&update) == ESP_OK && !strcmp(update.response, "{\"ok\":1}"));
+    assert(config_saves == 2 && restarts == 2 && config_machine_count(&nvs_config) == 1);
+    assert(!strcmp(nvs_config.bambu_sn[0], "ONLY8") && !nvs_config.bambu_sn[7][0]);
+    assert(!strcmp(nvs_config.bambu_name[0], "Retained") && !nvs_config.bambu_name[7][0]);
+}
+
+static void verify_eight_camera(void) {
+    for (int i = 0; i < CFG_MACHINE_MAX; i++) {
+        snprintf(nvs_config.bambu_sn[i], sizeof(nvs_config.bambu_sn[i]), "CAM-%d", i + 1);
+        strlcpy(nvs_config.bambu_name[i], "abcdefghijklmnop", sizeof(nvs_config.bambu_name[i]));
+    }
+    memset(loaded_camera.host, 'x', sizeof(loaded_camera.host) - 1);
+    memset(loaded_camera.model, '"', sizeof(loaded_camera.model) - 1);
+    strlcpy(loaded_camera.access_code, "TEST1234", sizeof(loaded_camera.access_code));
+    httpd_req_t get = {0};
+    assert(camera_get_handler(&get) == ESP_OK && get.written > SBUF);
+    assert(strstr(get.response, "\"index\":7") && !strstr(get.response, "TEST1234"));
+    assert(get.response[get.written - 1] == '}');
+    for (int i = 4; i < CFG_MACHINE_MAX; i++) {
+        char body[96];
+        snprintf(body, sizeof(body), "idx=%d&host=printer.test&code=NEW12345&mode=1&pair=0", i);
+        httpd_req_t post = {.body = body, .content_len = (int)strlen(body)};
+        assert(camera_save_handler(&post) == ESP_OK && !strcmp(post.response, "{\"ok\":1}"));
+        assert(!strcmp(saved_serial, nvs_config.bambu_sn[i]));
+    }
+}
+
+static void verify_eight_discovery(void) {
+    static const int total = 17;
+    s_pending_discovery = calloc(1, sizeof(*s_pending_discovery) + total * sizeof(s_pending_discovery->devices[0]));
+    assert(s_pending_discovery);
+    s_pending_discovery->count = total;
+    s_pending_discovery->session = 1984;
+    s_pending_discovery->expires = INT64_MAX;
+    strlcpy(s_pending_discovery->uid, "100", sizeof(s_pending_discovery->uid));
+    strlcpy(s_pending_discovery->token, "TEST-TOKEN", sizeof(s_pending_discovery->token));
+    strlcpy(nvs_config.wifi_ssid[1], "Fixture WiFi", sizeof(nvs_config.wifi_ssid[1]));
+    for (int i = 0; i < total; i++) {
+        cloud_printer_t *device = &s_pending_discovery->devices[i];
+        snprintf(device->serial, sizeof(device->serial), "DEVICE-FIXTURE-%02d", i);
+        strlcpy(device->name, "\"\\\"1234567890123", sizeof(device->name));
+    }
+    httpd_req_t cloud = {0};
+    assert(send_discovery(&cloud, s_pending_discovery) == ESP_OK);
+    assert(strstr(cloud.response, "\"session\":1984") && strstr(cloud.response, "\"index\":16"));
+    assert(!strstr(cloud.response, "TEST-TOKEN") && !strstr(cloud.response, "\"uid\""));
+    assert(cloud.response[cloud.written - 1] == '}');
+    const char *invalid[] = {"session=123&selected=16", "session=1984&selected=0,1,2,3,4,5,6,7,8",
+                             "session=1984&selected=16,16", "session=1984&selected=17"};
+    for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); i++) {
+        httpd_req_t bad = {.body = invalid[i], .content_len = (int)strlen(invalid[i])};
+        assert(discover_handler(&bad) == ESP_OK && strstr(bad.response, "\"err\""));
+        assert(!config_saves && !restarts && s_pending_discovery);
+    }
+    const char *selection = "session=1984&selected=16%2C15%2C14%2C13%2C12%2C11%2C10%2C9";
+    httpd_req_t post = {.body = selection, .content_len = (int)strlen(selection)};
+    assert(discover_handler(&post) == ESP_OK && !strcmp(post.response, "{\"ok\":1,\"count\":8}"));
+    assert(config_saves == 1 && restarts == 1 && !s_pending_discovery);
+    assert(config_machine_count(&nvs_config) == 8 && !strcmp(nvs_config.bambu_token, "TEST-TOKEN"));
+    assert(!strcmp(nvs_config.bambu_sn[0], "DEVICE-FIXTURE-16") && !strcmp(nvs_config.bambu_sn[7], "DEVICE-FIXTURE-09"));
+    assert(!strcmp(nvs_config.wifi_ssid[1], "Fixture WiFi"));
+}
+
 int main(int argc, char **argv) {
     assert(argc==2); const char *scenario=argv[1];
+    if (!strcmp(scenario, "eight-manual")) { verify_eight_manual(); return 0; }
+    if (!strcmp(scenario, "eight-camera")) { verify_eight_camera(); return 0; }
+    if (!strcmp(scenario, "eight-discover")) { verify_eight_discovery(); return 0; }
+    if (!strcmp(scenario, "eight-select")) {
+        int indices[CFG_MACHINE_MAX];
+        assert(parse_cloud_selection("9,1,2,3,4,5,6,7", 10, indices) == 8);
+        assert(indices[0] == 9 && indices[7] == 7);
+        assert(!parse_cloud_selection("9,1,2,3,4,5,6,7,8", 10, indices));
+        assert(!parse_cloud_selection("9,1,1", 10, indices));
+        assert(!parse_cloud_selection("10,1", 10, indices));
+        assert(!parse_cloud_selection("1,", 10, indices));
+        return 0;
+    }
     if (!strncmp(scenario,"pin-",4)) {
         paired=true;
         strlcpy(loaded_camera.host,"printer.test",sizeof(loaded_camera.host));

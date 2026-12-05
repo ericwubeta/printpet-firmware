@@ -4,6 +4,7 @@
 #undef esp_timer_get_time
 #include "app_mqtt.h"
 #include "app_notify.h"
+#include "app_reset_diag.h"
 #include "app_screen_policy.h"
 #define CONFIG_PM_ENABLE 1
 #define BSP_BTN_MV_RELEASED_MIN 1900
@@ -20,6 +21,7 @@ static int64_t s_gcode_reported_us[BAMBU_MACHINE_MAX];
 static bool s_ever_data[BAMBU_MACHINE_MAX], lvgl_available = true;
 static atomic_uint s_print_transition_sequence;
 static int sounds, notice_checks;
+static app_reset_diag_stage_t last_diag_stage;
 #define xSemaphoreTake(...) 1
 #define xSemaphoreGive(...) ((void)0)
 bool app_poweroff_committed(void) { return false; }
@@ -39,6 +41,14 @@ static void bsp_lvgl_set_suspended(bool value) { lvgl_suspended = value; }
 static void bsp_display_backlight(int value) { backlight = value; }
 static void esp_pm_lock_acquire(int lock) { awake_balance++; }
 static void esp_pm_lock_release(int lock) { awake_balance--; }
+static bool bsp_battery_usb_connected(void) { return usb_connected; }
+void app_reset_diag_note(app_reset_diag_stage_t stage, bool usb, int mv, int soc) {
+    assert(usb == usb_connected && mv == -1 && soc == -1);
+    if (stage == APP_RESET_DIAG_SCREEN_OFF) assert(backlight == 0 && lvgl_suspended && awake_balance == 1);
+    if (stage == APP_RESET_DIAG_KEY_WAKE) assert(s_screen_off && !s_key_wake_pending);
+    if (stage == APP_RESET_DIAG_SCREEN_ON) assert(last_diag_stage == APP_RESET_DIAG_KEY_WAKE && !s_screen_off && backlight == 100);
+    last_diag_stage = stage;
+}
 typedef enum { BSP_BTN_PRESS, BSP_BTN_RELEASE, BSP_BTN_CLICK, BSP_BTN_DOUBLE } bsp_btn_ev_t;
 void app_notify_trigger(notify_kind_t kind) { sounds++; }
 /* @MQTT@ */
@@ -51,6 +61,7 @@ void app_notify_trigger(notify_kind_t kind) { sounds++; }
 static void tick(int seconds) { now_us = seconds * 1000000LL; screen_off_tick(NULL); }
 static void assert_dark(void) {
     assert(s_screen_off && backlight == 0 && printer_suspended && lvgl_suspended && awake_balance == 0);
+    assert(last_diag_stage == APP_RESET_DIAG_SCREEN_OFF || last_diag_stage == APP_RESET_DIAG_KEY_WAKE);
 }
 static void assert_lit(void) {
     assert(!s_screen_off && backlight == 100 && !printer_suspended && !lvgl_suspended && awake_balance == 1);
@@ -62,6 +73,7 @@ static void reset(void) {
     atomic_store(&s_print_transition_sequence, 0);
     usb_connected = lvgl_available = true;
     sounds = notice_checks = 0;
+    last_diag_stage = APP_RESET_DIAG_BOOT_READY;
     update_idle_window = s_screen_off = s_key_wake_pending = s_swallow_key = s_swallow_released = false;
     printer_suspended = lvgl_suspended = false;
     backlight = 100; awake_balance = 1;

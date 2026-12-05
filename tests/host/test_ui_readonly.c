@@ -2,20 +2,27 @@
 #include "lvgl.h"
 #include "app_printer.h"
 #include "app_camera.h"
+#include "app_identity.h"
 #include "app_update.h"
 #include "app_update_menu.h"
 #include "app_config.h"
 #include "app_mqtt.h"
 #include "app_notify.h"
+#include "app_reset_diag.h"
+#include "app_reset_menu.h"
 #include "app_wifi.h"
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#ifdef _MSC_VER
+#include <crtdbg.h>
+#include <stdlib.h>
+#endif
 
 static uint32_t clock_ms = 1000;
 static int machine_count = 1;
-static bambu_state_t states[4];
+static bambu_state_t states[8];
 static unsigned refresh_requests;
 static unsigned captured_frames;
 static bool camera_active;
@@ -27,6 +34,12 @@ static uint8_t screen[240 * 320 * 3];
 static bool update_visible, update_notice;
 static unsigned manual_requests;
 static app_update_manual_result_t manual_result;
+static bool time_ready;
+static int battery_soc = 75;
+static const char *reset_report;
+
+void app_reset_diag_format(char *out, size_t capacity)
+{ snprintf(out, capacity, "%s", reset_report); }
 
 void host_log(const char *tag, const char *format, ...) { (void)tag; (void)format; }
 int64_t esp_timer_get_time(void) { return (int64_t)clock_ms * 1000; }
@@ -35,12 +48,14 @@ void app_mqtt_snapshot(int index, bambu_state_t *out)
 { assert(index >= 0 && index < machine_count); *out = states[index]; }
 const char *app_mqtt_sn(int index)
 {
-    static const char *serials[] = {"CORE-HOST-1", "CORE-HOST-2", "CORE-HOST-3", "CORE-HOST-4"};
+    static const char *serials[] = {"CORE-HOST-1", "CORE-HOST-2", "CORE-HOST-3", "CORE-HOST-4",
+                                    "CORE-HOST-5", "CORE-HOST-6", "CORE-HOST-7", "CORE-HOST-8"};
     assert(index >= 0 && index < machine_count); return serials[index];
 }
 const char *app_mqtt_name(int index)
 {
-    static const char *names[] = {"Fixture1", "Fixture2", "Fixture3", "Fixture4"};
+    static const char *names[] = {"Fixture1", "Fixture2", "Fixture3", "Fixture4",
+                                  "Fixture5", "Fixture6", "Fixture7", "Fixture8"};
     assert(index >= 0 && index < machine_count); return names[index];
 }
 int app_mqtt_uptime_sec(void) { return 3600; }
@@ -50,11 +65,11 @@ void app_notify_init(void) {}
 void app_notify_trigger(notify_kind_t kind)
 { assert(kind >= NOTIFY_FINISH && kind <= NOTIFY_PAUSE); }
 bool app_wifi_connected(void) { return true; }
-bool app_wifi_time_ready(void) { return false; }
+bool app_wifi_time_ready(void) { return time_ready; }
 int app_wifi_rssi(void) { return -55; }
 const char *app_wifi_current_ssid(void) { return "CoreHost"; }
 void app_wifi_ip_str(char *out, int size) { snprintf(out, (size_t)size, "192.0.2.1"); }
-int bsp_battery_soc(void) { return 75; }
+int bsp_battery_soc(void) { return battery_soc; }
 int bsp_battery_mv(void) { return 4000; }
 bool bsp_battery_usb_connected(void) { return false; }
 bool config_printer_view_load(printer_view_config_t *view)
@@ -357,8 +372,189 @@ static void exercise_manual_update_menu(void)
     puts("PASS: update page starts a check, shows official version and results, and supports OK retry");
 }
 
+static lv_obj_t *find_visible_label(lv_obj_t *object, const char *text)
+{
+    if (lv_obj_has_flag(object, LV_OBJ_FLAG_HIDDEN)) return NULL;
+    if (lv_obj_check_type(object, &lv_label_class) && !strcmp(lv_label_get_text(object), text)) return object;
+    for (unsigned i = 0; i < lv_obj_get_child_count(object); i++) {
+        lv_obj_t *label = find_visible_label(lv_obj_get_child(object, i), text);
+        if (label) return label;
+    }
+    return NULL;
+}
+
+static void exercise_reset_menu(void)
+{
+    static const char long_report[] =
+        "Boot: Interrupt WDT (5)\nWake: Other (15)\nPrior: Shutdown error\n\n"
+        "Saved event: Interrupt WDT\nWake: Other (15)\nPhase: Shutdown error\nUSB host: Yes\n"
+        "Boot batt: 5000mV 100%\nPhase uptime: 4294967294s\nScreen-off at: 4294967294s";
+    lv_obj_t *return_screen = lv_obj_create(NULL);
+    lv_screen_load(return_screen);
+    reset_report = "Reset data unavailable";
+    app_reset_menu_enter();
+    lv_obj_t *page = lv_screen_active();
+    assert(page != return_screen && find_visible_label(page, reset_report));
+    app_reset_menu_enter();
+    assert(lv_screen_active() == page);
+    app_reset_menu_exit();
+    assert(!lv_obj_is_valid(page));
+    lv_screen_load(return_screen);
+
+    reset_report = long_report;
+    app_reset_menu_enter();
+    advance(100);
+    page = lv_screen_active();
+    assert(page != return_screen);
+    assert(find_visible_label(page, "重启测试") && find_visible_label(page, FW_VERSION));
+    assert(find_visible_label(page, "长按 OK 返回"));
+    lv_obj_t *body = find_visible_label(page, long_report);
+    assert(body);
+    lv_area_t report_area, panel_area;
+    lv_obj_get_coords(body, &report_area);
+    lv_obj_t *panel = lv_obj_get_parent(body);
+    lv_obj_get_coords(panel, &panel_area);
+    int32_t border = lv_obj_get_style_border_width(panel, LV_PART_MAIN);
+    assert(report_area.x1 >= panel_area.x1 + border && report_area.x2 <= panel_area.x2 - border);
+    assert(report_area.y1 >= panel_area.y1 + border && report_area.y2 <= panel_area.y2 - border);
+    const lv_font_t *font = lv_obj_get_style_text_font(body, LV_PART_MAIN);
+    int32_t spacing = lv_obj_get_style_text_line_space(body, LV_PART_MAIN);
+    assert(lv_obj_get_height(body) == 11 * font->line_height + 10 * spacing);
+    capture("core-reset-menu");
+    app_reset_menu_exit();
+    assert(!lv_obj_is_valid(page));
+    lv_screen_load(return_screen);
+    assert(lv_screen_active() == return_screen);
+    lv_obj_delete(return_screen);
+    puts("PASS: reset test menu displays the build marker and full eleven-line report without wrapping");
+}
+
+static void check_overview(int selected)
+{
+    char page[4096];
+    assert(app_printer_in_overview());
+    signature(page, sizeof(page));
+    int start = selected / 4 * 4;
+    int rows = machine_count < 4 ? machine_count : 4;
+    int shown = machine_count - start < rows ? machine_count - start : rows;
+    for (int i = 0; i < machine_count; i++) {
+        char row[64], name[24], progress[8];
+        snprintf(name, sizeof(name), "Fixture%d #ST-%d\n", i + 1, i + 1);
+        if (i < start || i >= start + shown) {
+            assert(!strstr(page, name));
+            continue;
+        }
+        if (states[i].pct > 0) snprintf(progress, sizeof(progress), "%d%%", states[i].pct);
+        else strcpy(progress, "--");
+        snprintf(row, sizeof(row), "%s%s\n", name, progress);
+        assert(strstr(page, row));
+    }
+    char battery[8];
+    snprintf(battery, sizeof(battery), "%d%%\n", battery_soc);
+    assert(strstr(page, battery));
+    assert((strstr(page, "--:--\n") == NULL) == time_ready);
+    char title[32];
+    if (machine_count > 4) snprintf(title, sizeof(title), "多机总览  %d/2\n", start / 4 + 1);
+    else strcpy(title, "多机总览\n");
+    assert(strstr(page, title) && !strstr(page, "云在线"));
+
+    // Confirm that each card is drawn and the highlighted row follows selection.
+    lv_obj_invalidate(lv_screen_active());
+    lv_refr_now(NULL);
+    int pitch = rows == 2 ? 122 : (rows == 3 ? 82 : 62);
+    for (int i = 0; i < rows; i++) {
+        int y = 80 + i * pitch;
+        const uint8_t *row = &screen[y * 240 * 3];
+        assert((memcmp(row + 2 * 3, row + 16 * 3, 3) != 0) == (i < shown));
+        assert((row[8 * 3 + 1] > 100) == (start + i == selected));
+    }
+}
+
+static void count_card_deletions(lv_event_t *event)
+{
+    unsigned *deletions = lv_event_get_user_data(event);
+    (*deletions)++;
+}
+
+static void verify_page_crossing(int count)
+{
+    lv_obj_t *name = find_visible_label(lv_screen_active(), "Fixture1 #ST-1");
+    assert(name);
+    lv_obj_t *card = lv_obj_get_parent(name);
+    unsigned deletions = 0;
+    lv_obj_add_event_cb(card, count_card_deletions, LV_EVENT_DELETE, &deletions);
+    if (count == 8) capture("core-overview-8-page-1");
+    states[count - 1].pct = 93; // Arrives while this device's page is hidden.
+    for (int repeat = 0; repeat < (count == 8 ? 100 : 1); repeat++) {
+        press(BSP_BTN_UP, BSP_BTN_CLICK);
+        if (repeat == 0) check_overview(count - 1);
+        press(BSP_BTN_DOWN, BSP_BTN_CLICK);
+    }
+    check_overview(0);
+    assert(deletions == 0); // A redraw must reuse four cards rather than replace the page.
+    assert(lv_obj_remove_event_cb(card, count_card_deletions));
+}
+
+static void exercise_overview(int count)
+{
+    machine_count = count;
+    set_fixture(1, true);
+    states[0].pct = 100;
+    strcpy(states[0].gcode_state, "FINISH");
+    states[1].pct = 32;
+    if (count >= 4) {
+        states[3].pct = 0;
+        states[3].gcode_state[0] = 0;
+    }
+    for (int i = 0; i < count; i++) {
+        snprintf(states[i].job, sizeof(states[i].job), "Fixture%d job", i + 1);
+    }
+
+    app_printer_enter(); advance(100);
+    check_overview(0);
+    states[1].pct++;
+    battery_soc = 64;
+    time_ready = true;
+    advance(1100);
+    check_overview(0);
+    if (count > 4) verify_page_crossing(count);
+
+    press(BSP_BTN_UP, BSP_BTN_CLICK);
+    check_overview(count - 1);
+    for (int i = 0; i < count; i++) {
+        press(BSP_BTN_DOWN, BSP_BTN_CLICK);
+        check_overview(i);
+        press(BSP_BTN_OK, BSP_BTN_CLICK);
+        char detail[4096];
+        signature(detail, sizeof(detail));
+        assert(!app_printer_in_overview() && strstr(detail, states[i].job));
+        assert(strstr(detail, "云在线") && !strstr(detail, "多机总览"));
+        verify_cycle(5, false);
+        press(BSP_BTN_OK, BSP_BTN_LONG);
+        check_overview(i);
+    }
+
+    app_printer_exit();
+    assert(saved_view.overview && !strcmp(saved_view.serial, app_mqtt_sn(count - 1)));
+    restore_view = true;
+    app_printer_enter(); advance(100);
+    check_overview(count - 1);
+    char name[48];
+    snprintf(name, sizeof(name), count == 8 ? "core-overview-%d-page-2" : "core-overview-%d", count);
+    capture(name);
+    app_printer_exit();
+    restore_view = false;
+    time_ready = false;
+    battery_soc = 75;
+}
+
 int main(void)
 {
+#ifdef _MSC_VER
+    _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+    _CrtSetReportMode(_CRT_ASSERT, _CRTDBG_MODE_FILE);
+    _CrtSetReportFile(_CRT_ASSERT, _CRTDBG_FILE_STDERR);
+#endif
     lv_init(); lv_tick_set_cb(ticks);
     lv_display_t *display = lv_display_create(240, 320);
     lv_display_set_color_format(display, LV_COLOR_FORMAT_RGB565);
@@ -388,18 +584,10 @@ int main(void)
     exercise_external_pages();
     exercise_update_notice();
     exercise_manual_update_menu();
-    for (int count = 2; count <= 4; count++) {
-        machine_count = count; set_fixture(1, true);
-        for (int round = 0; round < 5; round++) {
-            app_printer_enter(); advance(100); assert(app_printer_in_overview());
-            for (int i = 1; i < count; i++) press(BSP_BTN_DOWN, BSP_BTN_CLICK);
-            press(BSP_BTN_OK, BSP_BTN_CLICK); assert(!app_printer_in_overview());
-            verify_cycle(5, false);
-            press(BSP_BTN_OK, BSP_BTN_LONG); assert(app_printer_in_overview());
-            app_printer_exit();
-        }
-    }
-    printf("PASS: 2-4 printer overview/detail reentry; %u refreshes; %u rendered captures; no control objects\n",
+    exercise_reset_menu();
+    for (int count = 2; count <= 8; count++) exercise_overview(count);
+    printf("PASS: 2-8 printers, four reusable cards per page, live telemetry, detail/return and saved overview; "
+           "%u refreshes; %u rendered captures; no control objects\n",
            refresh_requests, captured_frames);
     return 0;
 }

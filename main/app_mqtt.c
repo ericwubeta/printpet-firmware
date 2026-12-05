@@ -38,6 +38,7 @@ static esp_err_t mqtt_tls_attach(void *config) {
 
 #define BROKER_HOST "cn.mqtt.bambulab.com"
 #define PUSH_PERIOD_US (30ULL * 1000000ULL)
+#define MQTT_REPORT_MAX_BYTES (18 * 1024)
 
 static esp_mqtt_client_handle_t s_cli;
 static esp_timer_handle_t s_push_timer;
@@ -53,7 +54,16 @@ static char s_uid[40];            // "u_<USER_ID>"
 static char s_tok[260];           // accessToken
 static char s_sn[BAMBU_MACHINE_MAX][34];   // 各打印机序列号
 static char s_name[BAMBU_MACHINE_MAX][17]; // 自定义名称(可空)
-static int  s_mcount;             // 有效机器数 1..4
+static int  s_mcount;             // 有效机器数
+
+// ESP-MQTT delivers fragments serially on its own task. One temporary buffer
+// is enough for all printers on this connection.
+static struct {
+    char *data;
+    int machine;
+    int total;
+    int received;
+} s_report;
 
 static const char *sn_at(int i) { return s_sn[i]; }
 
@@ -75,13 +85,15 @@ static void make_client_id(char *out, size_t size)
 // topic → 机器下标:device/<SN>/report 形态,匹配配置的 SN 列表
 static int idx_from_topic(const char *topic, int tlen)
 {
-    const char *p = strstr(topic, "device/");
-    if (!p) return -1;
-    p += 7;
-    const char *slash = memchr(p, '/', (size_t)(topic + tlen - p));
-    int snlen = slash ? (int)(slash - p) : (int)(topic + tlen - p);
+    static const char prefix[] = "device/", suffix[] = "/report";
+    const int prefix_len = sizeof(prefix) - 1, suffix_len = sizeof(suffix) - 1;
+    if (!topic || tlen <= prefix_len + suffix_len) return -1;
+    if (memcmp(topic, prefix, (size_t)prefix_len) ||
+        memcmp(topic + tlen - suffix_len, suffix, (size_t)suffix_len)) return -1;
+    const char *serial = topic + prefix_len;
+    int snlen = tlen - prefix_len - suffix_len;
     for (int i = 0; i < s_mcount; i++) {
-        if ((int)strlen(s_sn[i]) == snlen && !strncmp(s_sn[i], p, (size_t)snlen))
+        if ((int)strlen(s_sn[i]) == snlen && !memcmp(s_sn[i], serial, (size_t)snlen))
             return i;
     }
     return -1;
@@ -520,10 +532,6 @@ static void parse_report(int idx, const char *data, int len)
 {
     bambu_state_t *const st = &s_state[idx];
     notify_kind_t notification = NOTIFY_NONE;
-    // X2D 全量快照(含 AMS/2D 信息)可达 10~15KB,buffer 已配 20KB。
-    // 轻量扫描不建树,内存 O(1),不受堆限制。
-    if (len > 18 * 1024) return;
-
     const char *pe = NULL;
     const char *pr = jpath(data, len, "print", &pe);
     if (!pr || pr >= pe) return;      // 无 print(增量空报文等)
@@ -763,6 +771,58 @@ static void parse_report(int idx, const char *data, int len)
 
 // ---------------------------------------------------------------- 事件
 
+static void reset_report(void)
+{
+    if (!s_report.data) return;
+    free(s_report.data);
+    memset(&s_report, 0, sizeof(s_report));
+}
+
+static void on_report(esp_mqtt_event_handle_t event)
+{
+    int offset = event->current_data_offset;
+    int total = event->total_data_len;
+    int len = event->data_len;
+    if (total <= 0 || total > MQTT_REPORT_MAX_BYTES || offset < 0 || offset > total ||
+        len < 0 || len > total - offset || (len > 0 && !event->data)) {
+        reset_report();
+        return;
+    }
+
+    // The first event includes the topic. Continuations can omit it, and
+    // their data points into the same SDK buffer reused for each read.
+    if (offset == 0 && event->topic) {
+        reset_report();
+        int machine = idx_from_topic(event->topic, event->topic_len);
+        if (machine < 0) return;
+        if (len == total) {
+            parse_report(machine, event->data, len);
+            return;
+        }
+        char *buffer = malloc((size_t)total);
+        if (!buffer) {
+            ESP_LOGW(TAG, "MQTT report assembly unavailable for %d bytes", total);
+            return;
+        }
+        s_report.data = buffer;
+        s_report.machine = machine;
+        s_report.total = total;
+    }
+
+    if (!s_report.data) return;
+    if (total != s_report.total || offset != s_report.received ||
+        (event->topic && idx_from_topic(event->topic, event->topic_len) != s_report.machine)) {
+        reset_report();
+        return;
+    }
+    if (len > 0) memcpy(s_report.data + offset, event->data, (size_t)len);
+    s_report.received += len;
+    if (s_report.received == s_report.total) {
+        parse_report(s_report.machine, s_report.data, s_report.total);
+        reset_report();
+    }
+}
+
 // 只读刷新：请求打印机状态快照。
 static void push_pushall(int idx)
 {
@@ -797,22 +857,16 @@ static void on_mqtt(void *handler_arg, esp_event_base_t base, int32_t id, void *
         }
         break;
     case MQTT_EVENT_DISCONNECTED:
+        reset_report();
         ESP_LOGW(TAG, "拓竹云断开,自动重连");
         if (xSemaphoreTake(s_lock, pdMS_TO_TICKS(100)) == pdTRUE) {
             for (int i = 0; i < s_mcount; i++) s_state[i].cloud = BAMBU_CLOUD_CONNECTING;
             xSemaphoreGive(s_lock);
         }
         break;
-    case MQTT_EVENT_DATA: {
-        // 诊断:大报文在 esp-mqtt 里可能分段回调(total_data_len>data_len)
-        if (e->total_data_len != e->data_len)
-            ESP_LOGW(TAG, ">>> MQTT 分段: data_len=%d total=%d off=%d",
-                     e->data_len, e->total_data_len, e->current_data_offset);
-        // 按 topic 里的 SN 路由到对应机器的解析槽
-        int idx = idx_from_topic(e->topic, e->topic_len);
-        if (idx >= 0) parse_report(idx, e->data, e->data_len);
+    case MQTT_EVENT_DATA:
+        on_report(e);
         break;
-    }
     default:
         break;
     }
@@ -848,12 +902,15 @@ void app_mqtt_start(void)
     if (cfgc.bambu_token[0]) strlcpy(s_tok, cfgc.bambu_token, sizeof(s_tok));
     else                     strlcpy(s_tok, CFG_BAMBU_TOKEN, sizeof(s_tok));
 
-    // 打印机列表:SN/名称按槽位拷贝;NVS 全空则回落 secrets.h 单机。
+    // 旧配置可能有空槽。按原顺序收集有效设备，以序列号匹配状态与摄像头。
     s_mcount = 0;
-    for (int i = 0; i < BAMBU_MACHINE_MAX; i++) {
-        strlcpy(s_sn[i], cfgc.bambu_sn[i], sizeof(s_sn[i]));
-        strlcpy(s_name[i], cfgc.bambu_name[i], sizeof(s_name[i]));
-        if (s_sn[i][0]) s_mcount = i + 1;
+    memset(s_sn, 0, sizeof(s_sn));
+    memset(s_name, 0, sizeof(s_name));
+    for (int i = 0; i < CFG_MACHINE_MAX; i++) {
+        if (!cfgc.bambu_sn[i][0]) continue;
+        strlcpy(s_sn[s_mcount], cfgc.bambu_sn[i], sizeof(s_sn[0]));
+        strlcpy(s_name[s_mcount], cfgc.bambu_name[i], sizeof(s_name[0]));
+        s_mcount++;
     }
 
     // ===== 多机仿真测试开关(发版前必须置 0)=====
@@ -919,6 +976,7 @@ void app_mqtt_stop(void)
     if (s_cli) {
         esp_err_t err = esp_mqtt_client_stop(s_cli);
         if (err != ESP_OK) ESP_LOGW(TAG, "MQTT stop: %s", esp_err_to_name(err));
+        else reset_report();
     }
 }
 
