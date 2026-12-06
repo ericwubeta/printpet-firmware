@@ -16,7 +16,7 @@ static int machine_count;
 static unsigned sent;
 static unsigned subscriptions;
 static unsigned version_requests;
-static unsigned sent_by_machine[4];
+static unsigned sent_by_machine[BAMBU_MACHINE_MAX];
 static unsigned char client_token;
 static unsigned char mutex_token;
 static esp_event_handler_t event_handler;
@@ -28,10 +28,36 @@ static char last_client_id[32];
 static bool connect_during_start;
 static bool ca_bundle_attached;
 static unsigned char requested_fragment;
+static void *printer_states[BAMBU_MACHINE_MAX];
+static unsigned live_states;
+static bool mutex_active;
+enum startup_failure { START_OK, STATE_ALLOC_FAILURE, CLIENT_INIT_FAILURE, CLIENT_START_FAILURE };
+static enum startup_failure failure_mode;
 struct mbedtls_ssl_config { unsigned char fixture; };
 static mbedtls_ssl_config tls_config;
 
 void host_log(const char *tag, const char *format, ...) { (void)tag; (void)format; }
+void *host_mqtt_calloc(size_t count, size_t size)
+{
+    assert(count == 1 && size == sizeof(bambu_state_t) && live_states < BAMBU_MACHINE_MAX);
+    if (failure_mode == STATE_ALLOC_FAILURE && live_states == 2) return NULL;
+    void *state = calloc(count, size);
+    assert(state);
+    printer_states[live_states++] = state;
+    return state;
+}
+
+void host_mqtt_free(void *pointer)
+{
+    for (unsigned i = 0; i < live_states; i++) {
+        if (printer_states[i] == pointer) {
+            printer_states[i] = printer_states[--live_states];
+            break;
+        }
+    }
+    free(pointer);
+}
+
 uint32_t esp_get_free_heap_size(void) { return 65536; }
 size_t heap_caps_get_largest_free_block(uint32_t caps) { (void)caps; return 32768; }
 bool app_wifi_connected(void) { return true; }
@@ -54,7 +80,10 @@ uint32_t esp_random(void)
     static uint32_t next = 0x819ce6dc;
     return ++next;
 }
-SemaphoreHandle_t xSemaphoreCreateMutex(void) { return &mutex_token; }
+SemaphoreHandle_t xSemaphoreCreateMutex(void)
+{ assert(!mutex_active); mutex_active = true; return &mutex_token; }
+void vSemaphoreDelete(SemaphoreHandle_t lock)
+{ assert(lock == &mutex_token && mutex_active); mutex_active = false; }
 BaseType_t xSemaphoreTake(SemaphoreHandle_t lock, uint32_t timeout)
 { assert(lock == &mutex_token); (void)timeout; return pdTRUE; }
 BaseType_t xSemaphoreGive(SemaphoreHandle_t lock)
@@ -63,6 +92,8 @@ esp_err_t esp_timer_create(const esp_timer_create_args_t *args, esp_timer_handle
 { timer_args = *args; *timer = &timer_args; return ESP_OK; }
 esp_err_t esp_timer_start_periodic(esp_timer_handle_t timer, uint64_t period_us)
 { assert(timer == &timer_args); timer_period = period_us; return ESP_OK; }
+esp_err_t esp_timer_delete(esp_timer_handle_t timer)
+{ assert(timer == &timer_args); timer_period = 0; return ESP_OK; }
 
 bool config_load(device_config_t *config)
 {
@@ -78,6 +109,7 @@ bool config_load(device_config_t *config)
 
 esp_mqtt_client_handle_t esp_mqtt_client_init(const esp_mqtt_client_config_t *config)
 {
+    if (failure_mode == CLIENT_INIT_FAILURE) return NULL;
     assert(config->broker.address.transport == MQTT_TRANSPORT_OVER_SSL);
     assert(config->broker.address.port == 8883);
     assert(config->buffer.size == 13 * 1024);
@@ -108,7 +140,15 @@ esp_err_t esp_mqtt_client_register_event(esp_mqtt_client_handle_t client, esp_mq
 esp_err_t esp_mqtt_client_start(esp_mqtt_client_handle_t client)
 {
     assert(client == &client_token);
+    if (failure_mode == CLIENT_START_FAILURE) return ESP_FAIL;
     if (connect_during_start) event_handler(event_argument, "host-mqtt", MQTT_EVENT_CONNECTED, NULL);
+    return ESP_OK;
+}
+
+esp_err_t esp_mqtt_client_destroy(esp_mqtt_client_handle_t client)
+{
+    assert(client == &client_token);
+    event_handler = NULL;
     return ESP_OK;
 }
 
@@ -156,7 +196,75 @@ int esp_mqtt_client_publish(esp_mqtt_client_handle_t client, const char *topic, 
 static void fire(esp_mqtt_event_id_t event, esp_mqtt_event_t *data)
 { assert(event_handler); event_handler(event_argument, "host-mqtt", event, data); }
 
-static void exercise(int count)
+static void report_slice(char *topic, char *payload, int total, int offset, int size)
+{
+    esp_mqtt_event_t event = {
+        .topic = topic, .topic_len = topic ? (int)strlen(topic) : 0,
+        .data = payload + offset, .data_len = size,
+        .total_data_len = total, .current_data_offset = offset,
+    };
+    fire(MQTT_EVENT_DATA, &event);
+}
+
+static void exercise_fragmented_reports(void)
+{
+    const char padding_prefix[] = "{\"padding\":\"";
+    char payload[16000];
+    memcpy(payload, padding_prefix, sizeof(padding_prefix) - 1);
+    memset(payload + sizeof(padding_prefix) - 1, 'a', 15000);
+    size_t tail = sizeof(padding_prefix) - 1 + 15000;
+    char topic[64];
+    bambu_state_t state;
+    for (int sample = 0; sample < 1000; sample++) {
+        for (int machine = 0; machine < BAMBU_MACHINE_MAX; machine++) {
+            int percent = (sample + machine) % 101;
+            snprintf(topic, sizeof(topic), "device/CORE-HOST-%d/report", machine + 1);
+            int size = snprintf(payload + tail, sizeof(payload) - tail,
+                "\",\"print\":{\"gcode_state\":\"RUNNING\",\"mc_percent\":%d}}", percent);
+            assert(size > 0 && (size_t)size < sizeof(payload) - tail);
+            int total = (int)tail + size;
+            report_slice(topic, payload, total, 0, 8192);
+            report_slice(NULL, payload, total, 8192, 4096);
+            report_slice(NULL, payload, total, 12288, total - 12288);
+            app_mqtt_snapshot(machine, &state);
+            assert(state.state_received && state.pct_valid && state.pct == percent);
+        }
+    }
+    for (int machine = 0; machine < BAMBU_MACHINE_MAX; machine++) {
+        app_mqtt_snapshot(machine, &state);
+        assert(state.pct == (999 + machine) % 101);
+    }
+
+    // Stale continuations must not modify state after a disconnect, a gap, or
+    // a fragment that belongs to a different printer.
+    char first[] = "device/CORE-HOST-1/report";
+    char eighth[] = "device/CORE-HOST-8/report";
+    snprintf(payload + tail, sizeof(payload) - tail,
+             "\",\"print\":{\"gcode_state\":\"RUNNING\",\"mc_percent\":3}}");
+    int total = (int)strlen(payload);
+    report_slice(eighth, payload, total, 0, 17);
+    report_slice(first, payload, total, 17, total - 17);
+    report_slice(NULL, payload, total, 17, total - 17);
+    report_slice(eighth, payload, total, 0, 17);
+    report_slice(NULL, payload, total, 18, total - 18);
+    app_mqtt_snapshot(7, &state);
+    assert(state.pct == (999 + 7) % 101);
+    report_slice(eighth, payload, total, 0, 17);
+    fire(MQTT_EVENT_DISCONNECTED, NULL);
+    fire(MQTT_EVENT_CONNECTED, NULL);
+    report_slice(NULL, payload, total, 17, total - 17);
+    report_slice(eighth, payload, 18 * 1024 + 1, 0, 17);
+    report_slice(NULL, payload, total, 17, total - 17);
+    app_mqtt_snapshot(7, &state);
+    assert(!state.state_received);
+    report_slice(eighth, payload, total, 0, 8192);
+    report_slice(NULL, payload, total, 8192, total - 8192);
+    app_mqtt_snapshot(7, &state);
+    assert(state.state_received && state.pct == 3);
+    puts("PASS: 8000 fragmented reports across 8 printers and rejected incomplete or foreign continuations");
+}
+
+static int exercise(int count)
 {
     machine_count = count;
     connect_during_start = count == BAMBU_MACHINE_MAX;
@@ -164,6 +272,10 @@ static void exercise(int count)
     memset(sent_by_machine, 0, sizeof(sent_by_machine));
     app_mqtt_start();
     assert(app_mqtt_machine_count() == count);
+    if (live_states != (unsigned)count) {
+        fprintf(stderr, "Expected %d allocated printer state(s), found %u\n", count, live_states);
+        return 1;
+    }
     assert(timer_period == 30000000ULL);
     if (!connect_during_start) {
         assert(sent == 0);
@@ -222,13 +334,37 @@ static void exercise(int count)
     assert(!state.external_pending_mask && !strcmp(state.external_trays[0].tray_type, "TPU"));
     assert(state.external_trays[0].tray_color == 0x112233 && state.external_trays[0].tray_pct == 17);
     assert(version_requests == (unsigned)(count * 2));
-    printf("PASS: %d printers, read-only requests and spool identity across reconnect\n", count);
+    printf("PASS: %d printers, %u allocated snapshots, read-only requests and spool identity across reconnect\n",
+           count, live_states);
+    return 0;
 }
 
-int main(void)
+static int exercise_failed_start(void)
+{
+    machine_count = BAMBU_MACHINE_MAX;
+    const enum startup_failure failures[] = { STATE_ALLOC_FAILURE, CLIENT_INIT_FAILURE, CLIENT_START_FAILURE };
+    for (unsigned i = 0; i < sizeof(failures) / sizeof(failures[0]); i++) {
+        failure_mode = failures[i];
+        app_mqtt_start();
+        bambu_state_t state;
+        app_mqtt_snapshot(0, &state);
+        assert(!live_states && !mutex_active && !timer_period && !sent && !subscriptions);
+        assert(state.cloud == BAMBU_CLOUD_OFF && !state.state_received);
+    }
+    failure_mode = START_OK;
+    if (exercise(BAMBU_MACHINE_MAX)) return 1;
+    puts("PASS: startup failures leave no allocations or subscriptions, and a retry supports eight printers");
+    return 0;
+}
+
+int main(int argc, char **argv)
 {
     app_mqtt_request_now(0);
     assert(sent == 0);
-    for (int count = 1; count <= 4; count++) exercise(count);
+    if (argc != 2) return 1;
+    if (!strcmp(argv[1], "start-failure")) return exercise_failed_start();
+    int count = atoi(argv[1]);
+    if (count < 1 || count > BAMBU_MACHINE_MAX || exercise(count)) return 1;
+    if (count == BAMBU_MACHINE_MAX) exercise_fragmented_reports();
     return 0;
 }

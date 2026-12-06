@@ -67,13 +67,15 @@ static int s_cur;
 static int s_midx;                 // 当前查看的机器下标(0..3)
 
 // ------------------------------------------------------------ 机器概览(多机列表)
+enum { OV_PAGE_SIZE = 4 };
 static bool s_ov_mode;      // true = 停留在机器列表(未进入详情)
 static int  s_ov_sel;       // 列表选中项
 static lv_obj_t *s_ov_page;
-static lv_obj_t *s_ov_card[BAMBU_MACHINE_MAX];
+static lv_obj_t *s_ov_card[OV_PAGE_SIZE];
 
-static lv_obj_t *s_ov_name[BAMBU_MACHINE_MAX];
-static lv_obj_t *s_ov_pct[BAMBU_MACHINE_MAX];
+static lv_obj_t *s_ov_name[OV_PAGE_SIZE];
+static lv_obj_t *s_ov_pct[OV_PAGE_SIZE];
+static lv_obj_t *s_ov_page_number;
 
 
 
@@ -1047,7 +1049,13 @@ static void ov_build(void)
     lv_obj_set_pos(s_report_line, 122, 102); lv_obj_set_size(s_report_line, 106, 52);
     lv_label_set_long_mode(s_report_line, LV_LABEL_LONG_WRAP);
     int n = app_mqtt_machine_count();
-    for (int i = 0; i < n && i < BAMBU_MACHINE_MAX; i++) {
+    s_ov_page_number = NULL;
+    if (n > OV_PAGE_SIZE) {
+        s_ov_page_number = label(s_ov_page, &font_zh14, C_DIM, LV_TEXT_ALIGN_RIGHT);
+        lv_obj_set_pos(s_ov_page_number, 176, 154);
+        lv_obj_set_width(s_ov_page_number, 54);
+    }
+    for (int i = 0; i < n && i < OV_PAGE_SIZE; i++) {
         s_ov_card[i] = rect(s_ov_page, 8, 172 + i * 23, 224, 22, C_BG);
         s_ov_name[i] = label(s_ov_card[i], &font_zh14, C_DIM, LV_TEXT_ALIGN_LEFT);
         lv_obj_set_pos(s_ov_name[i], 4, 2); lv_obj_set_width(s_ov_name[i], 146);
@@ -1074,6 +1082,14 @@ static uint32_t ov_state_text(const bambu_state_t *st, char *out, int n)
 static void ov_refresh(void)
 {
     int n = app_mqtt_machine_count(); if (n > BAMBU_MACHINE_MAX) n = BAMBU_MACHINE_MAX;
+    int first = (s_ov_sel / OV_PAGE_SIZE) * OV_PAGE_SIZE;
+    if (s_ov_page_number) {
+        lv_label_set_text_fmt(s_ov_page_number, "%d/%d", first / OV_PAGE_SIZE + 1,
+                              (n + OV_PAGE_SIZE - 1) / OV_PAGE_SIZE);
+    }
+    for (int row = 0; row < n && row < OV_PAGE_SIZE; row++) {
+        lv_obj_set_hidden(s_ov_card[row], first + row >= n);
+    }
     uint64_t now = spirit_now_ms();
     for (int i = 0; i < n; i++) {
         app_mqtt_snapshot(i,&s_work);
@@ -1082,14 +1098,18 @@ static void ov_refresh(void)
         memcpy(s_dispatch_states[i],s_work.gcode_state,sizeof(s_work.gcode_state));
         s_dispatch_status[i].status.gcode_state = s_dispatch_states[i];
         s_dispatch_status[i].hms = s_work.hms_count > 0;
+
+        // The spirits track all printers, including those on the other page.
+        int row = i - first;
+        if (row < 0 || row >= OV_PAGE_SIZE) continue;
         const char *name = app_mqtt_name(i);
-        lv_label_set_text_fmt(s_ov_name[i],"%s %s",name ? name : app_mqtt_sn(i),app_spirit_skin_name(app_spirit_skin_for_machine(i)));
+        lv_label_set_text_fmt(s_ov_name[row],"%s %s",name ? name : app_mqtt_sn(i),app_spirit_skin_name(app_spirit_skin_for_machine(i)));
         char text[32]; uint32_t color = ov_state_text(&s_work,text,sizeof(text));
         bool fresh = spirit_status_fresh(&s_dispatch_status[i].status,now);
-        if (fresh && !strcmp(s_work.gcode_state,"RUNNING") && app_telemetry_fresh(s_work.pct_valid,s_work.pct_ms,now)) lv_label_set_text_fmt(s_ov_pct[i],"%d%%",s_work.pct);
-        else lv_label_set_text(s_ov_pct[i],text);
-        lv_obj_set_style_text_color(s_ov_pct[i],lv_color_hex(color),0);
-        lv_obj_set_style_bg_color(s_ov_card[i],lv_color_hex(i == s_ov_sel ? C_PANEL2 : C_BG),0);
+        if (fresh && !strcmp(s_work.gcode_state,"RUNNING") && app_telemetry_fresh(s_work.pct_valid,s_work.pct_ms,now)) lv_label_set_text_fmt(s_ov_pct[row],"%d%%",s_work.pct);
+        else lv_label_set_text(s_ov_pct[row],text);
+        lv_obj_set_style_text_color(s_ov_pct[row],lv_color_hex(color),0);
+        lv_obj_set_style_bg_color(s_ov_card[row],lv_color_hex(i == s_ov_sel ? C_PANEL2 : C_BG),0);
     }
     int selected = spirit_dispatch_choose(&s_dispatch,s_dispatch_status,(size_t)n,now);
     if (selected < 0) return;

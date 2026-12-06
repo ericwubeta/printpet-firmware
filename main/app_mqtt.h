@@ -3,13 +3,14 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include "app_config.h"
 #include "nozzle_schema_decode.h"
 
 #define BAMBU_AMS_MAX   4          // 最多同时挂载的 AMS 台数
 #define BAMBU_TRAY_MAX  4          // 每台 AMS 4 个料槽
 #define BAMBU_EXTERNAL_MAX 2       // 独立的外挂料盘，可与 AMS 同时存在
 #define BAMBU_HMS_MAX   4          // 一次最多记录 4 个 HMS 错误码
-#define BAMBU_MACHINE_MAX 4        // 同账号最多监控 4 台打印机
+#define BAMBU_MACHINE_MAX CFG_MACHINE_MAX
 
 typedef enum {
     BAMBU_CLOUD_OFF = 0,   // 未启动/未配置
@@ -93,7 +94,7 @@ typedef struct {
 // 连接拓竹云并开始订阅(每台机器一个 report topic);每 30 秒给各机发 pushall。
 void app_mqtt_start(void);
 
-// 配置的机器数(非空 SN 数,1..4)。
+// 配置的机器数（去重后的非空 SN 数）。
 int app_mqtt_machine_count(void);
 
 // 立即再要一次 pushall(OK 键手动刷新时用)。

@@ -1,0 +1,25 @@
+{
+  "version": "2.0.7",
+  "firmwareSha256": "293e8d891e08a9d90241919b753c629794308e9adf9e9ddec4c01d7b36ae0901",
+  "bytes": 3211264,
+  "formalApplicationSha256": "d4788f3f173cc8de862b7df181144024631ee75f419c155a40e1c3b26098f4f1",
+  "resourceSha256": "b07a354f3fd0edcfe90c21381c00f5d341ddc831aaf08a604c74d8d5a801fd5d",
+  "bootloaderLogLevel": "error",
+  "dictionaryBytes": 4096,
+  "protectedFrom": "0x310000",
+  "qemu": {
+    "freshInstallation": true,
+    "vendorRegionVerified": true,
+    "interruptionRecovery": [
+      "application_incomplete",
+      "resources_incomplete"
+    ]
+  },
+  "completeInstallerFlashedPhysically": false,
+  "applicationEvidence": {
+    "sameRuntimeSourceAs": "2.0.7-fix.1",
+    "temperatureVoiceAudibleConfirmedByUser": true,
+    "existingSettingsRetainedInAppOnlyTest": true,
+    "physicalDeviceWithSimulatedRoster": true
+  }
+}

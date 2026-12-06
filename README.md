@@ -1,11 +1,9 @@
-# PrintPet Spirit 2.0.6
+# PrintPet Spirit 2.0.7
 
 English | [简体中文](README.zh_CN.md)
 
-Spirit 2.0.6 shows external spools on their own page alongside AMS. During a
-cloud reconnect, the page keeps the last read spool names and colours until a
-new report arrives. This update also addresses a memory allocation failure that
-could interrupt monitoring while reading cloud status.
+Monitor up to eight printers on a single Bambu China-region account, with
+four per overview page. [Release and downloads](https://github.com/ericwubeta/printpet-firmware/releases/tag/v2.0.7)
 
 The [community installer](docs/COMMUNITY-INSTALL.md) shows first-install progress
 and requires setting up Wi-Fi and the account again. Six spirits, short voice
@@ -33,11 +31,11 @@ Already overwritten identity or account data cannot be recreated from generic fi
 Use ESP-IDF5.5 for esp32c3. Copy main/secrets.h.example to main/secrets.h, retaining example values; never embed personal credentials in a distribution.
 
 ```text
-idf.py build
+idf.py app
 python tools/build_bundle.py --build build --output dist --stock-bootloader STOCK_BOOTLOADER.bin
 ```
 
-On one device, the exact 2.0.6 application passed an app-only update and displayed an X2D glow filament spool. No cloud disconnect or receive allocation error was observed in a 312-second connected window. The community package passed simulated installation and interruption recovery. [Validation and checksums](docs/COMMUNITY-VALIDATION.json)
+See the [release notes and test scope](docs/RELEASE_SPIRIT_2.0.7.md).
 
 See [firmware licensing](LICENSING.md) for terms covering the software, inherited code and media.
 

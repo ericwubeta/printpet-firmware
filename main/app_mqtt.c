@@ -39,20 +39,30 @@ static esp_err_t mqtt_tls_attach(void *config)
 
 #define BROKER_HOST "cn.mqtt.bambulab.com"
 #define PUSH_PERIOD_US (30ULL * 1000000ULL)
+#define MQTT_REPORT_MAX_BYTES (18 * 1024)
 
 static esp_mqtt_client_handle_t s_cli;
 static atomic_bool s_connected;
 static SemaphoreHandle_t s_lock;
-static bambu_state_t s_state[BAMBU_MACHINE_MAX];   // 每台机器独立状态槽
+// Reserve the large snapshots only for configured printers. Per-printer
+// blocks also avoid requiring one contiguous allocation for the whole list.
+static bambu_state_t *s_state[BAMBU_MACHINE_MAX];
 static int64_t s_conn_since;      // 云连接建立的时间戳(us)
-static bool s_ever_data[BAMBU_MACHINE_MAX];
 
 // 凭据:NVS(配网写入)优先,空则回落 secrets.h。app_mqtt_start 时解析一次。
 static char s_uid[40];            // "u_<USER_ID>"
 static char s_tok[260];           // accessToken
 static char s_sn[BAMBU_MACHINE_MAX][34];   // 各打印机序列号
 static char s_name[BAMBU_MACHINE_MAX][17]; // 自定义名称(可空)
-static int  s_mcount;             // 有效机器数 1..4
+static int  s_mcount;             // 有效机器数
+
+// ESP-MQTT delivers fragments serially. Only a split report needs scratch space.
+static struct {
+    char *data;
+    int machine;
+    int total;
+    int received;
+} s_report;
 
 static const char *sn_at(int i) { return s_sn[i]; }
 
@@ -73,45 +83,64 @@ static int idx_from_topic(const char *topic, int tlen)
 
 // ---------------------------------------------------------------- 工具
 
-static void state_reset_online_part(bambu_state_t *st)
-{
-    st->gcode_state[0] = 0;
-    st->state_received = false;
-    st->state_updated_ms = 0;
-    st->print_error = 0;
-    st->job_generation = 0;
-    st->task_id[0] = 0;
-    st->pct = 0;
-    st->remain_min = 0;
-    st->layer = st->total_layer = 0;
-    st->nozzle_t = st->nozzle_target = 0;
-    st->bed_t = st->bed_target = 0;
-    st->chamber_t = 0;
-    st->fan_cooling_pct = 0;
-    st->spd_lvl = 0;
-    st->wifi_signal = 0;
-    st->job[0] = 0;
-    st->printer_ip = 0;
-    st->ams_count = 0;
-    st->ams_active = false;
-    memset(st->ams, 0, sizeof(st->ams));
-    memset(st->external_trays, 0, sizeof(st->external_trays));
-    st->external_uses_virtual_slots = false;
-    st->external_pending_mask = 0;
-    st->hms_count = 0;
-    memset(st->hms, 0, sizeof(st->hms));
-}
-
 static void parse_report(int idx, const char *data, int len)
 {
     if (xSemaphoreTake(s_lock, pdMS_TO_TICKS(100)) == pdTRUE) {
-        app_telemetry_merge(&s_state[idx], data, len, (uint64_t)(esp_timer_get_time() / 1000));
-        s_ever_data[idx] = true;
+        app_telemetry_merge(s_state[idx], data, len, (uint64_t)(esp_timer_get_time() / 1000));
         xSemaphoreGive(s_lock);
     }
 }
 
 // ---------------------------------------------------------------- 事件
+
+static void reset_report(void)
+{
+    free(s_report.data);
+    memset(&s_report, 0, sizeof(s_report));
+}
+
+static void on_report(esp_mqtt_event_handle_t event)
+{
+    if (!event) return;
+    int offset = event->current_data_offset;
+    int total = event->total_data_len;
+    int len = event->data_len;
+    if (total <= 0 || total > MQTT_REPORT_MAX_BYTES || offset < 0 || offset > total ||
+        len < 0 || len > total - offset || (len > 0 && !event->data)) {
+        reset_report();
+        return;
+    }
+
+    if (offset == 0 && event->topic) {
+        reset_report();
+        int machine = idx_from_topic(event->topic, event->topic_len);
+        if (machine < 0) return;
+        if (len == total) {
+            parse_report(machine, event->data, len);
+            return;
+        }
+        s_report.data = malloc((size_t)total);
+        if (!s_report.data) {
+            ESP_LOGW(TAG, "MQTT report assembly unavailable for %d bytes", total);
+            return;
+        }
+        s_report.machine = machine;
+        s_report.total = total;
+    }
+
+    if (!s_report.data) return;
+    if (total != s_report.total || offset != s_report.received ||
+        (event->topic && idx_from_topic(event->topic, event->topic_len) != s_report.machine)) {
+        reset_report();
+        return;
+    }
+    if (len > 0) memcpy(s_report.data + offset, event->data, (size_t)len);
+    s_report.received += len;
+    if (s_report.received == s_report.total) {
+        parse_report(s_report.machine, s_report.data, s_report.total);
+        reset_report();
+    }
+}
 
 static void push_pushall(int idx)
 {
@@ -127,14 +156,15 @@ static void on_mqtt(void *handler_arg, esp_event_base_t base, int32_t id, void *
     esp_mqtt_event_handle_t e = (esp_mqtt_event_handle_t)data;
     switch ((esp_mqtt_event_id_t)id) {
     case MQTT_EVENT_CONNECTED:
+        reset_report();
         ESP_LOGI(TAG, "拓竹云已连接(机器数=%d)", s_mcount);
         s_conn_since = esp_timer_get_time();
         if (xSemaphoreTake(s_lock, pdMS_TO_TICKS(100)) == pdTRUE) {
             for (int i = 0; i < s_mcount; i++) {
-                s_state[i].cloud = BAMBU_CLOUD_ONLINE;
-                s_state[i].state_received = false;
-                s_state[i].print_error = 0;
-                app_telemetry_invalidate(&s_state[i]);
+                s_state[i]->cloud = BAMBU_CLOUD_ONLINE;
+                s_state[i]->state_received = false;
+                s_state[i]->print_error = 0;
+                app_telemetry_invalidate(s_state[i]);
             }
             xSemaphoreGive(s_lock);
         }
@@ -152,6 +182,7 @@ static void on_mqtt(void *handler_arg, esp_event_base_t base, int32_t id, void *
         }
         break;
     case MQTT_EVENT_DISCONNECTED: {
+        reset_report();
         atomic_store(&s_connected, false);
         bool wifi_up = app_wifi_connected();
         ESP_LOGW(TAG, "Cloud disconnect wifi=%d rssi=%d uptime_s=%d",
@@ -160,10 +191,10 @@ static void on_mqtt(void *handler_arg, esp_event_base_t base, int32_t id, void *
         s_conn_since = 0;
         if (xSemaphoreTake(s_lock, pdMS_TO_TICKS(100)) == pdTRUE) {
             for (int i = 0; i < s_mcount; i++) {
-                s_state[i].cloud = BAMBU_CLOUD_CONNECTING;
-                s_state[i].state_received = false;
-                s_state[i].print_error = 0;
-                app_telemetry_invalidate(&s_state[i]);
+                s_state[i]->cloud = BAMBU_CLOUD_CONNECTING;
+                s_state[i]->state_received = false;
+                s_state[i]->print_error = 0;
+                app_telemetry_invalidate(s_state[i]);
             }
             xSemaphoreGive(s_lock);
         }
@@ -183,17 +214,9 @@ static void on_mqtt(void *handler_arg, esp_event_base_t base, int32_t id, void *
             }
         }
         break;
-    case MQTT_EVENT_DATA: {
-        // 诊断:大报文在 esp-mqtt 里可能分段回调(total_data_len>data_len)
-        if (e->total_data_len != e->data_len)
-            ESP_LOGW(TAG, ">>> MQTT 分段: data_len=%d total=%d off=%d",
-                     e->data_len, e->total_data_len, e->current_data_offset);
-        // 按 topic 里的 SN 路由到对应机器的解析槽
-        if (e->current_data_offset != 0 || e->total_data_len != e->data_len) break;
-        int idx = idx_from_topic(e->topic, e->topic_len);
-        if (idx >= 0) parse_report(idx, e->data, e->data_len);
+    case MQTT_EVENT_DATA:
+        on_report(e);
         break;
-    }
     default:
         break;
     }
@@ -208,13 +231,8 @@ static void push_timer_cb(void *arg)
 
 void app_mqtt_start(void)
 {
+    if (s_cli) return;
     atomic_store(&s_connected, false);
-    s_lock = xSemaphoreCreateMutex();
-    if (!s_lock) return;
-    for (int i = 0; i < BAMBU_MACHINE_MAX; i++) {
-        state_reset_online_part(&s_state[i]);
-        s_state[i].cloud = BAMBU_CLOUD_OFF;
-    }
 
     // 凭据解析:NVS 优先,空则回落 secrets.h(老机器兼容)。
     device_config_t cfgc;
@@ -244,6 +262,7 @@ void app_mqtt_start(void)
     }
     if (!s_mcount) {
         strlcpy(s_sn[0], CFG_BAMBU_SERIAL, sizeof(s_sn[0]));
+        s_name[0][0] = 0;
         s_mcount = 1;
     }
 
@@ -269,6 +288,22 @@ void app_mqtt_start(void)
         return;
     }
 
+    s_lock = xSemaphoreCreateMutex();
+    if (!s_lock) {
+        ESP_LOGE(TAG, "Could not create the printer state mutex");
+        return;
+    }
+    for (int i = 0; i < s_mcount; i++) {
+        s_state[i] = calloc(1, sizeof(*s_state[i]));
+        if (!s_state[i]) {
+            ESP_LOGE(TAG, "Could not allocate printer state %d of %d", i + 1, s_mcount);
+            goto start_failed;
+        }
+        s_state[i]->cloud = BAMBU_CLOUD_CONNECTING;
+    }
+    ESP_LOGI(TAG, "Printer state cache: machines=%d bytes=%u", s_mcount,
+             (unsigned)(s_mcount * sizeof(bambu_state_t)));
+
     // Similar boot timings on different units must not produce the same ID.
     char cid[21];
     unsigned high = (unsigned)esp_random();
@@ -290,21 +325,35 @@ void app_mqtt_start(void)
     s_cli = esp_mqtt_client_init(&cfg);
     if (!s_cli) {
         ESP_LOGE(TAG, "Could not initialize cloud client");
-        return;
+        goto start_failed;
     }
-    esp_mqtt_client_register_event(s_cli, MQTT_EVENT_ANY, on_mqtt, NULL);
-
-    if (xSemaphoreTake(s_lock, portMAX_DELAY) == pdTRUE) {
-        for (int i = 0; i < s_mcount; i++) s_state[i].cloud = BAMBU_CLOUD_CONNECTING;
-        xSemaphoreGive(s_lock);
+    esp_err_t result = esp_mqtt_client_register_event(s_cli, MQTT_EVENT_ANY, on_mqtt, NULL);
+    if (result == ESP_OK) result = esp_mqtt_client_start(s_cli);
+    if (result != ESP_OK) {
+        ESP_LOGE(TAG, "Could not start cloud client: %d", (int)result);
+        goto start_failed;
     }
-    esp_mqtt_client_start(s_cli);
 
     const esp_timer_create_args_t t = { .name = "bambu_push", .callback = push_timer_cb };
-    esp_timer_handle_t h;
-    esp_timer_create(&t, &h);
-    esp_timer_start_periodic(h, PUSH_PERIOD_US);
+    esp_timer_handle_t timer = NULL;
+    if (esp_timer_create(&t, &timer) != ESP_OK || esp_timer_start_periodic(timer, PUSH_PERIOD_US) != ESP_OK) {
+        if (timer) esp_timer_delete(timer);
+        ESP_LOGW(TAG, "Could not schedule periodic printer refresh");
+    }
     ESP_LOGI(TAG, "MQTT 启动:%s user=%s 机器=%d 台", BROKER_HOST, s_uid, s_mcount);
+    return;
+
+start_failed:
+    if (s_cli) {
+        esp_mqtt_client_destroy(s_cli);
+        s_cli = NULL;
+    }
+    for (int i = 0; i < s_mcount; i++) {
+        free(s_state[i]);
+        s_state[i] = NULL;
+    }
+    vSemaphoreDelete(s_lock);
+    s_lock = NULL;
 }
 
 int app_mqtt_machine_count(void)
@@ -320,13 +369,13 @@ void app_mqtt_request_now(int idx)
 void app_mqtt_snapshot(int idx, bambu_state_t *out)
 {
     if (!out) return;
-    if (!s_lock || idx < 0 || idx >= BAMBU_MACHINE_MAX) {
+    if (!s_lock || idx < 0 || idx >= s_mcount || !s_state[idx]) {
         memset(out, 0, sizeof(*out));
         out->cloud = BAMBU_CLOUD_OFF;
         return;
     }
     xSemaphoreTake(s_lock, portMAX_DELAY);
-    *out = s_state[idx];
+    *out = *s_state[idx];
     xSemaphoreGive(s_lock);
 }
 
@@ -338,11 +387,11 @@ int app_mqtt_uptime_sec(void)
 
 const char *app_mqtt_sn(int idx)
 {
-    return (idx >= 0 && idx < BAMBU_MACHINE_MAX) ? s_sn[idx] : "";
+    return (idx >= 0 && idx < s_mcount) ? s_sn[idx] : "";
 }
 
 const char *app_mqtt_name(int idx)
 {
-    if (idx < 0 || idx >= BAMBU_MACHINE_MAX) return NULL;
+    if (idx < 0 || idx >= s_mcount) return NULL;
     return s_name[idx][0] ? s_name[idx] : NULL;
 }

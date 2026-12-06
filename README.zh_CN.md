@@ -1,8 +1,8 @@
-# PrintPet Spirit 2.0.6
+# PrintPet Spirit 2.0.7
 
 [English](README.md) | 简体中文
 
-2.0.6 在 AMS 页面之外增加了外挂耗材页。云端重连时保留上次读取的料名和颜色，收到新状态后刷新。本版也处理了读取拓竹云状态时内存不足导致的连接中断。
+同一拓竹中国区账号下最多可监控八台打印机。总览每页最多四台，上下键跨页选机，短按 OK 查看详情。2.0.7 按配置台数分配状态内存，修复详情页显示台词却无声的问题。 [本版更新与下载](https://github.com/ericwubeta/printpet-firmware/releases/tag/v2.0.7)
 
 本版社区单文件使用[首装进度页](docs/COMMUNITY-INSTALL.md)，刷入后需要重新配网及登录。六位精灵、短语音和大肥鱼终端开机继续可用。
 
@@ -28,7 +28,7 @@
 使用ESP-IDF5.5，目标esp32c3。将`main/secrets.h.example`复制为`main/secrets.h`，保持示例占位值，不填开发者账号进发布包。
 
 ```text
-idf.py build
+idf.py app
 python tools/build_bundle.py --build build --output dist --stock-bootloader STOCK_BOOTLOADER.bin
 ```
 
@@ -36,7 +36,7 @@ python tools/build_bundle.py --build build --output dist --stock-bootloader STOC
 
 ## 验证范围
 
-本版应用在一台设备上完成仅应用区升级。X2D 外挂夜光料正常显示，连云后观察 312 秒，未复现掉线或接收内存错误。社区单文件的首装和中断恢复已在 QEMU 验证。 [验证范围与校验值](docs/COMMUNITY-VALIDATION.json)
+同代码测试标识 `2.0.7-fix.1` 在一台设备上完成应用升级，原配置继续使用，用户确认温度页播报恢复。八台总览通过主机回归，一真七模拟版通过实机按键验证。 [验证范围和下载校验值](docs/RELEASE_SPIRIT_2.0.7.md)
 
 软件、继承代码与媒体的许可范围见 [LICENSING.md](LICENSING.md)。
 

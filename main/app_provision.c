@@ -4,7 +4,7 @@
 //   手机连热点 Bambu-Setup(setup123) → 网页开 192.168.4.1 →
 //   1) 选 WiFi 并立即连接(APSTA,边连边保持热点)
 //   2) 填拓竹账号手机号 + 短信验证码,设备端直接调用拓竹接口
-//   3) 自动取得 accessToken / User ID / 打印机 SN → 写 NVS → 重启
+//   3) 登录后读取打印机 → 保存最多八台 → 重启
 // 高级选项里仍保留手动填 Token/序列号(老用户或接口变动时兜底)。
 #include "app_provision.h"
 #include "app_identity.h"
@@ -48,7 +48,12 @@ static const char *TAG = "provision";
 #define PROV_PASS "setup123"          // WPA2 至少 8 位
 
 #define BAMBU_API "https://api.bambulab.cn/v1"
-#define API_RSP_MAX 3072              // 登录/绑定接口响应上限(约 1~2KB)
+#define API_RSP_MAX 3072             // 短信、登录响应上限
+#define BIND_RSP_MAX 8192            // 账号可能绑定多于八台，先收列表再选择
+#define DISCOVERY_LIMIT 32
+#define DISCOVERY_TIMEOUT_US (5LL * 60 * 1000000)
+#define STRINGIFY_NUM(n) STRINGIFY_NUM_IMPL(n)
+#define STRINGIFY_NUM_IMPL(n) #n
 #define TIME_VALID_EPOCH 1700000000   // 2023-11-15;早于此视为未校时,证书校验会失败
 
 // ------------------------------------------------------------ 网页
@@ -63,7 +68,7 @@ static const char *PAGE_HTML =
 "h3{font-size:15px;margin:24px 0 4px}"
 "p{color:#6b7a8c;font-size:13px;line-height:1.6}"
 "label{display:block;margin:12px 0 4px;font-size:13px;color:#6b7a8c}"
-"input{width:100%;box-sizing:border-box;padding:10px;border-radius:6px;"
+"input,select{width:100%;box-sizing:border-box;padding:10px;border-radius:6px;"
 "border:1px solid #1e2a38;background:#141b25;color:#e6edf3;font-size:15px}"
 "button{margin-top:14px;width:100%;padding:12px;border:0;border-radius:6px;"
 "background:#00c853;color:#fff;font-size:16px;cursor:pointer}"
@@ -96,25 +101,25 @@ static const char *PAGE_HTML =
 "<label>拓竹账号手机号</label><input id='phone' inputmode='tel'>"
 "<button id='sendBtn' onclick='sendCode()'>发送验证码</button>"
 "<label>短信验证码</label><input id='code' inputmode='numeric' maxlength='6'>"
-"<button id='loginBtn' onclick='doLogin()'>登录并完成配置</button>"
-"<p>登录成功后自动获取 Token、User ID 和账号下的打印机，无需手动填写。</p>"
+"<button id='loginBtn' onclick='doLogin()'>登录并读取打印机</button>"
+"<div id='discovered' hidden></div>"
 "<details><summary>高级：手动填 Token / 序列号</summary>"
 "<p>仅在接口异常或需要改单台配置时使用，正常流程不用管这里。</p>"
-"<label>拓竹 User ID（纯数字）</label><input id='uid' inputmode='numeric'>"
-"<label>拓竹 Token（accessToken）</label><input id='token'>"
-"<label>1号机 名称（可空，如：书房X1C）</label><input id='name1' maxlength='16'>"
-"<label>1号机 序列号</label><input id='sn1'>"
-"<label>2号机 名称（可空）</label><input id='name2' maxlength='16'>"
-"<label>2号机 序列号（没第2台留空）</label><input id='sn2'>"
-"<label>3号机 名称（可空）</label><input id='name3' maxlength='16'>"
-"<label>3号机 序列号（没第3台留空）</label><input id='sn3'>"
-"<label>4号机 名称（可空）</label><input id='name4' maxlength='16'>"
-"<label>4号机 序列号（没第4台留空）</label><input id='sn4'>"
-"<button onclick='doSave()'>保存并重启</button>"
+"<label for='uid'>拓竹 User ID</label><input id='uid' inputmode='numeric' maxlength='32'>"
+"<label for='token'>拓竹 Token（accessToken）</label><input id='token' maxlength='256'>"
+"<div id='manualPrinters'></div>"
+"<button id='saveBtn' onclick='doSave()' disabled>保存并重启</button>"
 "</details>"
 "<div id='msg'></div>"
 "<script>"
 "const $=s=>document.querySelector(s);"
+"const printerLimit=" STRINGIFY_NUM(CFG_MACHINE_MAX) ";"
+"const slots=Array.from({length:printerLimit},(_,i)=>i+1);"
+"const fields=['uid','token',...slots.flatMap(i=>['sn'+i,'name'+i])];"
+"for(const i of slots){for(const [key,title,max] of [['sn','序列号',32],['name','名称（选填）',16]]){"
+"const input=document.createElement('input');input.id=key+i;input.maxLength=max;"
+"const label=document.createElement('label');label.htmlFor=input.id;label.textContent=i+'号机 '+title;"
+"$('#manualPrinters').append(label,input)}}"
 "let netOk=false;"
 "function msg(t,cls){const e=$('#msg');e.textContent=t;e.className=cls||''}"
 "async function jget(u){const r=await fetch(u);return r.json()}"
@@ -166,10 +171,23 @@ static const char *PAGE_HTML =
 "if(!netOk){msg('请先完成第 1 步：连接 WiFi','err');return}"
 "const b=$('#loginBtn');b.disabled=true;msg('正在登录并读取打印机，请稍候…');"
 "try{const d=await jpost('/login','account='+enc(p)+'&code='+enc(c));"
-"if(d.ok){let t='配置完成：'+(d.count||0)+' 台打印机';"
-"if(d.names)t+='（'+d.names+'）';msg(t+'，设备 5 秒后重启…','ok')}"
-"else b.disabled=false,msg('登录失败：'+(d.err||'未知错误'),'err')}"
-"catch(e){b.disabled=false;msg('登录超时，请重试','err')}}"
+"if(d.ok&&d.devices){showDiscovered(d);msg(d.more?'已列出前 '+d.devices.length+' 台，其他设备可手动填写':'选择要监控的打印机','ok')}"
+"else if(d.ok){msg('已保存 '+d.count+' 台打印机，设备即将重启…','ok');return}"
+"else msg('登录失败：'+(d.err||'未知错误'),'err')}"
+"catch(e){msg('登录超时，请重试','err')}b.disabled=false}"
+"function showDiscovered(d){const box=$('#discovered');box.textContent='';box.hidden=false;"
+"const list=document.createElement('ul');const checks=d.devices.map((p,i)=>{"
+"const row=document.createElement('li'),label=document.createElement('label'),check=document.createElement('input');"
+"check.type='checkbox';check.value=p.index;check.style.width='auto';check.checked=d.devices.length<=printerLimit;"
+"label.style.margin='0';label.append(check,document.createTextNode(' '+(p.name||('打印机 '+(i+1)))+' · '+p.serial));"
+"row.append(label);list.append(row);return check});"
+"const save=document.createElement('button');save.textContent='保存所选打印机';"
+"save.onclick=()=>saveDiscovered(d.session,checks,save);box.append(list,save)}"
+"async function saveDiscovered(session,checks,save){const chosen=checks.filter(c=>c.checked).map(c=>c.value);"
+"if(!chosen.length||chosen.length>printerLimit){msg('请选择 1 到 '+printerLimit+' 台打印机','err');return}"
+"save.disabled=true;try{const d=await jpost('/discover','session='+session+'&selected='+chosen.join(','));"
+"if(d.ok){msg('已保存 '+d.count+' 台打印机，设备即将重启…','ok');return}"
+"msg(d.err||'保存失败','err')}catch(e){msg('保存失败，请重试','err')}save.disabled=false}"
 "async function loadSaved(){const d=await jget('/wifis');"
 "const c=$('#saved');c.innerHTML='';if(!d.wifis.length)return;"
 "const ul=document.createElement('ul');"
@@ -180,14 +198,16 @@ static const char *PAGE_HTML =
 "msg('已删除 '+w.ssid+'，重启后不再连接')};"
 "e.appendChild(b);ul.appendChild(e)});"
 "c.appendChild(ul)}"
-"async function loadCfg(){const d=await jget('/cfg');"
-"['uid','token','sn1','sn2','sn3','sn4','name1','name2','name3','name4']"
-".forEach(k=>{if(d[k])$('#'+k).value=d[k]})}"
-"async function doSave(){const f=['uid','token','sn1','sn2','sn3','sn4',"
-"'name1','name2','name3','name4'];"
-"const b=f.map(k=>k+'='+enc($('#'+k).value)).join('&');"
-"const d=await jpost('/save',b);"
-"msg(d.ok?'已保存，设备即将重启…':(d.err||'保存失败'),d.ok?'ok':'err')}"
+"async function loadCfg(){try{const d=await jget('/cfg');if(d.err)throw Error(d.err);"
+"fields.forEach(k=>{$('#'+k).value=d[k]||''});$('#saveBtn').disabled=false}"
+"catch(e){msg('读取已保存配置失败，请刷新重试','err')}}"
+"async function doSave(){const bytes=new TextEncoder();"
+"const longName=slots.find(i=>bytes.encode($('#name'+i).value).length>16);"
+"if(longName){msg(longName+'号机名称过长，请缩短到 16 个 UTF-8 字节以内','err');return}"
+"const b=fields.map(k=>k+'='+enc($('#'+k).value)).join('&');"
+"const button=$('#saveBtn');button.disabled=true;try{const d=await jpost('/save',b);"
+"msg(d.ok?'已保存，设备即将重启…':(d.err||'保存失败'),d.ok?'ok':'err');if(d.ok)return}"
+"catch(e){msg('保存失败，请重试','err')}button.disabled=false}"
 "pollNet();setInterval(pollNet,3000);loadSaved();loadCfg();"
 "</script></body></html>";
 
@@ -214,44 +234,54 @@ static int hexval(char c)
 }
 
 // urldecode,遇到 & 或串尾停止
-static void url_decode(const char *in, char *out, int n)
+static bool url_decode(const char *in, char *out, size_t cap)
 {
-    int o = 0;
-    for (const char *p = in; *p && *p != '&' && o < n - 1; p++) {
+    size_t used = 0;
+    for (const char *p = in; *p && *p != '&'; p++) {
+        unsigned char c = (unsigned char)*p;
         if (*p == '+') {
-            out[o++] = ' ';
-        } else if (*p == '%' && hexval(p[1]) >= 0 && hexval(p[2]) >= 0) {
-            out[o++] = (char)(hexval(p[1]) * 16 + hexval(p[2]));
+            c = ' ';
+        } else if (*p == '%') {
+            if (!p[1] || !p[2] || hexval(p[1]) < 0 || hexval(p[2]) < 0) return false;
+            c = (unsigned char)(hexval(p[1]) * 16 + hexval(p[2]));
             p += 2;
-        } else {
-            out[o++] = *p;
         }
+        if (!c || used + 1 >= cap) return false;
+        out[used++] = (char)c;
     }
-    out[o] = 0;
+    out[used] = 0;
+    return true;
 }
 
 // 从 urlencoded body 里取字段(%XX 与 + 已解码)
-static void form_field(const char *body, const char *key, char *out, int n)
+static bool form_field(const char *body, const char *key, char *out, size_t cap)
 {
     out[0] = 0;
-    char pat[16];
-    snprintf(pat, sizeof(pat), "%s=", key);
-    const char *p = strstr(body, pat);
-    if (!p) return;
-    url_decode(p + strlen(pat), out, n);
+    size_t length = strlen(key);
+    for (const char *field = body; field; ) {
+        if (!strncmp(field, key, length) && field[length] == '=') {
+            if (url_decode(field + length + 1, out, cap)) return true;
+            out[0] = 0;
+            return false;
+        }
+        field = strchr(field, '&');
+        if (field) field++;
+    }
+    return true;
 }
 
 // 读 POST body 到 buf,返回长度(-1 失败)。buf 由调用方提供(静态)。
 static int read_body(httpd_req_t *req, char *buf, int cap)
 {
-    int total = req->content_len;
-    if (total < 0 || total >= cap) total = cap - 1;
+    if ((size_t)req->content_len >= (size_t)cap) return -1;
+    int total = (int)req->content_len;
     int got = 0;
     while (got < total) {
         int r = httpd_req_recv(req, buf + got, total - got);
         if (r <= 0) return -1;
         got += r;
     }
+    if (memchr(buf, '\0', (size_t)got)) return -1;
     buf[got] = 0;
     return got;
 }
@@ -266,15 +296,49 @@ static void send_json(httpd_req_t *req, const char *json)
 static int json_str(const char *in, char *out, int cap)
 {
     int o = 0;
-    for (const char *p = in; *p && o < cap - 2; p++) {
+    for (const unsigned char *p = (const unsigned char *)in; *p; p++) {
+        if (*p < 0x20) {
+            if (o + 6 >= cap) break;
+            snprintf(out + o, 7, "\\u%04x", (unsigned)*p);
+            o += 6;
+            continue;
+        }
         if (*p == '"' || *p == '\\') {
-            if (o >= cap - 3) break;
+            if (o + 2 >= cap) break;
             out[o++] = '\\';
         }
-        out[o++] = *p;
+        if (o + 1 >= cap) break;
+        out[o++] = (char)*p;
     }
     out[o] = 0;
     return o;
+}
+
+static esp_err_t json_start_chunks(httpd_req_t *req, const char *prefix)
+{
+    httpd_resp_set_type(req, "application/json; charset=utf-8");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    return httpd_resp_send_chunk(req, prefix, strlen(prefix));
+}
+
+static esp_err_t json_finish_chunks(httpd_req_t *req, const char *suffix)
+{
+    esp_err_t result = httpd_resp_send_chunk(req, suffix, strlen(suffix));
+    return result == ESP_OK ? httpd_resp_send_chunk(req, NULL, 0) : result;
+}
+
+static esp_err_t json_config_field(httpd_req_t *req, const char *key, const char *value, char *scratch, int cap)
+{
+    char prefix[20];
+    int length = snprintf(prefix, sizeof(prefix), ",\"%s\":\"", key);
+    esp_err_t result = httpd_resp_send_chunk(req, prefix, length);
+    if (result != ESP_OK) return result;
+    int used = json_str(value, scratch, cap);
+    if (used) {
+        result = httpd_resp_send_chunk(req, scratch, used);
+        if (result != ESP_OK) return result;
+    }
+    return httpd_resp_send_chunk(req, "\"", 1);
 }
 
 // ------------------------------------------------------------ 联网 / 拓竹 API
@@ -298,6 +362,16 @@ static bool is_digits(const char *s, int min, int max)
     if (n < min || n > max) return false;
     for (const char *p = s; *p; p++)
         if (*p < '0' || *p > '9') return false;
+    return true;
+}
+
+static bool printer_serial_valid(const char *serial, size_t cap)
+{
+    if (!serial || !serial[0] || strlen(serial) >= cap) return false;
+    for (const char *p = serial; *p; p++) {
+        if (!((*p >= '0' && *p <= '9') || (*p >= 'A' && *p <= 'Z') ||
+              (*p >= 'a' && *p <= 'z') || *p == '-' || *p == '_')) return false;
+    }
     return true;
 }
 
@@ -373,13 +447,35 @@ typedef struct {
     char *buf;
     int cap;
     int len;
+    int limit;     // Nonzero for a buffer grown only as response data arrives.
+    bool failed;
 } http_rsp_t;
 
 static esp_err_t http_evt(esp_http_client_event_t *e)
 {
     http_rsp_t *r = (http_rsp_t *)e->user_data;
-    if (e->event_id == HTTP_EVENT_ON_DATA && r && r->buf && e->data_len > 0) {
+    if (e->event_id == HTTP_EVENT_ON_DATA && r && !r->failed && e->data_len > 0) {
         int n = e->data_len;
+        if (r->limit) {
+            if (n > r->limit - 1 - r->len) {
+                r->failed = true;
+                return ESP_FAIL;
+            }
+            int needed = r->len + n + 1;
+            if (needed > r->cap) {
+                int capacity = r->cap ? r->cap * 2 : 512;
+                if (capacity < needed) capacity = needed;
+                if (capacity > r->limit) capacity = r->limit;
+                char *buffer = realloc(r->buf, (size_t)capacity);
+                if (!buffer) {
+                    r->failed = true;
+                    return ESP_FAIL;
+                }
+                r->buf = buffer;
+                r->cap = capacity;
+            }
+        }
+        if (!r->buf) return ESP_OK;
         if (r->len + n > r->cap - 1) n = r->cap - 1 - r->len;
         if (n > 0) {
             memcpy(r->buf + r->len, e->data, n);
@@ -391,13 +487,10 @@ static esp_err_t http_evt(esp_http_client_event_t *e)
 }
 
 // 调用拓竹接口;body 非空=POST,空=GET。返回 HTTP 状态码,失败 -1。
-static int http_call(const char *path, const char *body, const char *token,
-                     char *rsp, int cap)
+static int http_request(const char *path, const char *body, const char *token, http_rsp_t *response)
 {
     char url[96];
     snprintf(url, sizeof(url), "%s%s", BAMBU_API, path);
-    if (rsp && cap > 0) rsp[0] = 0;
-    http_rsp_t r = { rsp, cap, 0 };
 
     esp_http_client_config_t cfg = {
         .url = url,
@@ -407,7 +500,7 @@ static int http_call(const char *path, const char *body, const char *token,
         // 显式指定 Bambu 的中间 CA + 根 CA,不依赖全局证书包
         .cert_pem = BAMBU_CA_PEM,
         .event_handler = http_evt,
-        .user_data = &r,
+        .user_data = response,
     };
     esp_http_client_handle_t h = esp_http_client_init(&cfg);
     if (!h) return -1;
@@ -431,12 +524,19 @@ static int http_call(const char *path, const char *body, const char *token,
              (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DEFAULT),
              (unsigned)esp_get_minimum_free_heap_size());
     esp_err_t e = esp_http_client_perform(h);
-    int status = (e == ESP_OK) ? esp_http_client_get_status_code(h) : -1;
+    int status = (e == ESP_OK && !response->failed) ? esp_http_client_get_status_code(h) : -1;
     ESP_LOGI(TAG, "%s -> HTTP %d, 耗时 %lld ms", path, status,
              (long long)((esp_timer_get_time() - t0) / 1000));
     if (e != ESP_OK) ESP_LOGE(TAG, "HTTP %s 失败: %s", path, esp_err_to_name(e));
     esp_http_client_cleanup(h);
     return status;
+}
+
+static int http_call(const char *path, const char *body, const char *token, char *rsp, int cap)
+{
+    if (rsp && cap > 0) rsp[0] = 0;
+    http_rsp_t response = { .buf = rsp, .cap = cap };
+    return http_request(path, body, token, &response);
 }
 
 static const char *json_gets(cJSON *o, const char *key)
@@ -588,35 +688,37 @@ static esp_err_t wifis_handler(httpd_req_t *req)
 // 当前账号配置回填表单 → JSON(空字段表示未配置)
 static esp_err_t cfg_handler(httpd_req_t *req)
 {
-    char *out = s_buf;
     device_config_t cfg;
-    config_load(&cfg);
-    char uid[66], token[514], sn[CFG_MACHINE_MAX][66], nm[CFG_MACHINE_MAX][34];
-    json_str(cfg.bambu_uid, uid, sizeof(uid));
-    json_str(cfg.bambu_token, token, sizeof(token));
-    for (int i = 0; i < CFG_MACHINE_MAX; i++) {
-        json_str(cfg.bambu_sn[i], sn[i], sizeof(sn[i]));
-        json_str(cfg.bambu_name[i], nm[i], sizeof(nm[i]));
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    if (!config_load(&cfg)) {
+        send_json(req, "{\"err\":\"读取已保存配置失败\"}");
+        return ESP_OK;
     }
-    snprintf(out, SBUF,
-             "{\"uid\":\"%s\",\"token\":\"%s\","
-             "\"sn1\":\"%s\",\"sn2\":\"%s\",\"sn3\":\"%s\",\"sn4\":\"%s\","
-             "\"name1\":\"%s\",\"name2\":\"%s\",\"name3\":\"%s\",\"name4\":\"%s\"}",
-             uid, token, sn[0], sn[1], sn[2], sn[3], nm[0], nm[1], nm[2], nm[3]);
-    send_json(req, out);
-    return ESP_OK;
+    // One escaped field at a time. Control bytes can expand to six JSON bytes.
+    char escaped[(sizeof(cfg.bambu_token) - 1) * 6 + 1];
+    esp_err_t result = json_start_chunks(req, "{\"limit\":" STRINGIFY_NUM(CFG_MACHINE_MAX));
+    if (result == ESP_OK) result = json_config_field(req, "uid", cfg.bambu_uid, escaped, sizeof(escaped));
+    if (result == ESP_OK) result = json_config_field(req, "token", cfg.bambu_token, escaped, sizeof(escaped));
+    for (int i = 0; i < CFG_MACHINE_MAX; i++) {
+        if (result != ESP_OK) return result;
+        char key[8];
+        snprintf(key, sizeof(key), "sn%d", i + 1);
+        result = json_config_field(req, key, cfg.bambu_sn[i], escaped, sizeof(escaped));
+        if (result != ESP_OK) return result;
+        snprintf(key, sizeof(key), "name%d", i + 1);
+        result = json_config_field(req, key, cfg.bambu_name[i], escaped, sizeof(escaped));
+    }
+    return result == ESP_OK ? json_finish_chunks(req, "}") : result;
 }
 
 // 只保存一组 WiFi(不立即连接)
 static esp_err_t addwifi_handler(httpd_req_t *req)
 {
-    static char buf[256];
+    static char buf[320];
     static char out[128];
     if (read_body(req, buf, sizeof(buf)) < 0) return ESP_FAIL;
     char ssid[33], pass[65];
-    form_field(buf, "ssid", ssid, sizeof(ssid));
-    form_field(buf, "pass", pass, sizeof(pass));
-    if (!ssid[0]) {
+    if (!form_field(buf, "ssid", ssid, sizeof(ssid)) || !form_field(buf, "pass", pass, sizeof(pass)) || !ssid[0]) {
         send_json(req, "{\"err\":\"ssid 为空\"}");
         return ESP_OK;
     }
@@ -626,7 +728,7 @@ static esp_err_t addwifi_handler(httpd_req_t *req)
         return ESP_OK;
     }
     ESP_LOGI(TAG, "WiFi 写入 %s: 槽%d %s", slot >= 0 ? "成功" : "失败", slot, ssid);
-    snprintf(out, SBUF, "{\"ok\":%d}", slot >= 0 ? 1 : 0);
+    snprintf(out, sizeof(out), "{\"ok\":%d}", slot >= 0 ? 1 : 0);
     send_json(req, out);
     return ESP_OK;
 }
@@ -634,12 +736,10 @@ static esp_err_t addwifi_handler(httpd_req_t *req)
 // 保存并立即连接一组 WiFi(AP 热点保持,手机可继续访问网页)
 static esp_err_t joinwifi_handler(httpd_req_t *req)
 {
-    static char buf[256];
+    static char buf[320];
     if (read_body(req, buf, sizeof(buf)) < 0) return ESP_FAIL;
     char ssid[33], pass[65];
-    form_field(buf, "ssid", ssid, sizeof(ssid));
-    form_field(buf, "pass", pass, sizeof(pass));
-    if (!ssid[0]) {
+    if (!form_field(buf, "ssid", ssid, sizeof(ssid)) || !form_field(buf, "pass", pass, sizeof(pass)) || !ssid[0]) {
         send_json(req, "{\"err\":\"先填或点选 WiFi 名称\"}");
         return ESP_OK;
     }
@@ -751,14 +851,164 @@ static esp_err_t sendcode_handler(httpd_req_t *req)
 }
 
 // 短信登录 → 自动取 token/uid/打印机 → 写 NVS → 重启
+typedef struct {
+    char serial[sizeof(((device_config_t *)0)->bambu_sn[0])];
+    char name[sizeof(((device_config_t *)0)->bambu_name[0])];
+} cloud_printer_t;
+
+typedef struct {
+    char uid[sizeof(((device_config_t *)0)->bambu_uid)];
+    char token[sizeof(((device_config_t *)0)->bambu_token)];
+    unsigned session;
+    int64_t expires;
+    int count;
+    bool more;
+    cloud_printer_t devices[];
+} printer_discovery_t;
+
+// HTTP requests are serialized by the web server. The previous draft expires
+// and never writes account credentials until a valid roster is committed.
+static printer_discovery_t *s_pending_discovery;
+static unsigned s_discovery_session;
+
+static void clear_discovery(void)
+{
+    free(s_pending_discovery);
+    s_pending_discovery = NULL;
+}
+
+static void collect_cloud_printers(printer_discovery_t *draft, cJSON *devices, int capacity)
+{
+    cJSON *device = NULL;
+    cJSON_ArrayForEach(device, devices) {
+        const char *serial = json_gets(device, "dev_id");
+        if (!printer_serial_valid(serial, sizeof(draft->devices[0].serial))) continue;
+        bool duplicate = false;
+        for (int i = 0; i < draft->count; i++) {
+            if (!strcmp(draft->devices[i].serial, serial)) {
+                duplicate = true;
+                break;
+            }
+        }
+        if (duplicate) continue;
+        if (draft->count >= capacity) {
+            draft->more = true;
+            break;
+        }
+        cloud_printer_t *row = &draft->devices[draft->count++];
+        strlcpy(row->serial, serial, sizeof(row->serial));
+        const char *name = json_gets(device, "name");
+        if (!name) name = json_gets(device, "dev_name");
+        utf8_copy(row->name, sizeof(row->name), name);
+    }
+}
+
+static bool save_cloud_printers(httpd_req_t *req, const printer_discovery_t *draft,
+                                const int *selection, int count)
+{
+    device_config_t cfg;
+    if (!config_load(&cfg)) {
+        send_json(req, "{\"err\":\"读取原配置失败，请重试\"}");
+        return false;
+    }
+    if (!config_wifi_count(&cfg)) {
+        send_json(req, "{\"err\":\"请先完成第 1 步：连接 WiFi\"}");
+        return false;
+    }
+    strlcpy(cfg.bambu_uid, draft->uid, sizeof(cfg.bambu_uid));
+    strlcpy(cfg.bambu_token, draft->token, sizeof(cfg.bambu_token));
+    memset(cfg.bambu_sn, 0, sizeof(cfg.bambu_sn));
+    memset(cfg.bambu_name, 0, sizeof(cfg.bambu_name));
+    for (int i = 0; i < count; i++) {
+        const cloud_printer_t *device = &draft->devices[selection ? selection[i] : i];
+        strlcpy(cfg.bambu_sn[i], device->serial, sizeof(cfg.bambu_sn[i]));
+        strlcpy(cfg.bambu_name[i], device->name, sizeof(cfg.bambu_name[i]));
+    }
+    if (!config_save(&cfg)) {
+        send_json(req, "{\"err\":\"NVS 写入失败，请重试\"}");
+        return false;
+    }
+    config_mark_provisioned();
+    ESP_LOGI(TAG, "短信登录配置成功: 机器=%d 台 WiFi=%d 组", count, config_wifi_count(&cfg));
+    char response[40];
+    snprintf(response, sizeof(response), "{\"ok\":1,\"count\":%d}", count);
+    send_json(req, response);
+    if (s_status && bsp_lvgl_lock(500)) {
+        lv_label_set_text(s_status, "已登录，即将重启...");
+        lv_obj_set_style_text_color(s_status, lv_color_hex(0x34D97B), 0);
+        bsp_lvgl_unlock();
+    }
+    schedule_restart(5000);
+    return true;
+}
+
+static esp_err_t send_discovery(httpd_req_t *req, const printer_discovery_t *draft)
+{
+    char prefix[72];
+    snprintf(prefix, sizeof(prefix), "{\"ok\":1,\"session\":%u,\"more\":%s,\"devices\":[",
+             draft->session, draft->more ? "true" : "false");
+    esp_err_t result = json_start_chunks(req, prefix);
+    if (result != ESP_OK) return result;
+    for (int i = 0; i < draft->count; i++) {
+        char name[(sizeof(draft->devices[0].name) - 1) * 6 + 1];
+        char row[sizeof(name) + sizeof(draft->devices[0].serial) + 64];
+        json_str(draft->devices[i].name, name, sizeof(name));
+        int length = snprintf(row, sizeof(row), "%s{\"index\":%d,\"serial\":\"%s\",\"name\":\"%s\"}",
+                              i ? "," : "", i, draft->devices[i].serial, name);
+        if (length < 0 || (size_t)length >= sizeof(row)) return ESP_FAIL;
+        result = httpd_resp_send_chunk(req, row, length);
+        if (result != ESP_OK) return result;
+    }
+    return json_finish_chunks(req, "]}");
+}
+
+static int parse_cloud_selection(const char *text, int available, int indices[CFG_MACHINE_MAX])
+{
+    int count = 0;
+    for (const char *p = text; *p;) {
+        if (*p < '0' || *p > '9' || count >= CFG_MACHINE_MAX) return 0;
+        char *end;
+        unsigned long index = strtoul(p, &end, 10);
+        if (index >= (unsigned)available || (*end && (*end != ',' || !end[1]))) return 0;
+        for (int i = 0; i < count; i++) if (indices[i] == (int)index) return 0;
+        indices[count++] = (int)index;
+        p = *end ? end + 1 : end;
+    }
+    return count;
+}
+
+static esp_err_t discover_handler(httpd_req_t *req)
+{
+    char body[128], session[12], selected[CFG_MACHINE_MAX * 3];
+    if (read_body(req, body, sizeof(body)) < 0) return ESP_FAIL;
+    if (s_pending_discovery && esp_timer_get_time() >= s_pending_discovery->expires) clear_discovery();
+    char expected[12];
+    snprintf(expected, sizeof(expected), "%u", s_pending_discovery ? s_pending_discovery->session : 0);
+    if (!s_pending_discovery || !form_field(body, "session", session, sizeof(session)) || strcmp(session, expected)) {
+        send_json(req, "{\"err\":\"登录选择已失效，请重新登录\"}");
+        return ESP_OK;
+    }
+    int indices[CFG_MACHINE_MAX];
+    int count = form_field(body, "selected", selected, sizeof(selected)) ?
+                parse_cloud_selection(selected, s_pending_discovery->count, indices) : 0;
+    if (!count) {
+        send_json(req, "{\"err\":\"请选择 1 到 " STRINGIFY_NUM(CFG_MACHINE_MAX) " 台打印机\"}");
+    } else if (save_cloud_printers(req, s_pending_discovery, indices, count)) {
+        clear_discovery();
+    }
+    return ESP_OK;
+}
+
+// Accounts with up to eight printers save and restart as before. Larger
+// accounts choose the monitored devices in a separate confirmation step.
 static esp_err_t login_handler(httpd_req_t *req)
 {
     static char buf[128];
     if (read_body(req, buf, sizeof(buf)) < 0) return ESP_FAIL;
     char account[20], code[12], err[96];
-    form_field(buf, "account", account, sizeof(account));
-    form_field(buf, "code", code, sizeof(code));
-    if (!is_digits(account, 6, 15) || !is_digits(code, 6, 6)) {
+    if (!form_field(buf, "account", account, sizeof(account)) ||
+        !form_field(buf, "code", code, sizeof(code)) ||
+        !is_digits(account, 6, 15) || !is_digits(code, 6, 6)) {
         send_json(req, "{\"err\":\"手机号或验证码格式不对\"}");
         return ESP_OK;
     }
@@ -767,6 +1017,7 @@ static esp_err_t login_handler(httpd_req_t *req)
         send_json(req, s_buf);
         return ESP_OK;
     }
+    clear_discovery();
 
     char *rsp = malloc(API_RSP_MAX);
     if (!rsp) {
@@ -797,7 +1048,7 @@ static esp_err_t login_handler(httpd_req_t *req)
     char token[257] = "", uid[33] = "";
     const char *tk = json_gets(root, "accessToken");
     if (!tk) tk = json_gets(data, "accessToken");
-    if (tk) strlcpy(token, tk, sizeof(token));
+    if (tk && strlen(tk) < sizeof(token)) strlcpy(token, tk, sizeof(token));
 
     const char *uid_keys[] = { "uid", "userId", "user_id", "userNo",
                                "memberId", "accountId", "openid", "sub" };
@@ -818,7 +1069,7 @@ static esp_err_t login_handler(httpd_req_t *req)
     if (!uid[0]) {
         status = http_call("/design-user-service/my/preference", NULL, token, rsp, 512);
         uid_from_raw(rsp, uid, sizeof(uid));
-        ESP_LOGI(TAG, "preference HTTP %d, uid=%s", status, uid);
+        ESP_LOGI(TAG, "preference HTTP %d", status);
     }
     if (!uid[0]) {
         send_json(req, "{\"err\":\"没取到 User ID，请重试\"}");
@@ -826,9 +1077,12 @@ static esp_err_t login_handler(httpd_req_t *req)
         return ESP_OK;
     }
 
-    // 账号绑定的打印机
-    status = http_call("/iot-service/api/user/bind", NULL, token, rsp, API_RSP_MAX);
-    cJSON *bind = (status == 200) ? cJSON_Parse(rsp) : NULL;
+    // Grow this reply after the TLS handshake, which is memory-sensitive on Spirit.
+    free(rsp);
+    http_rsp_t response = { .limit = BIND_RSP_MAX };
+    status = http_request("/iot-service/api/user/bind", NULL, token, &response);
+    cJSON *bind = (status == 200 && response.buf) ? cJSON_ParseWithOpts(response.buf, NULL, true) : NULL;
+    free(response.buf);
     cJSON *devs = bind ? cJSON_GetObjectItemCaseSensitive(bind, "devices") : NULL;
     if (!devs && bind) {
         cJSON *bd = cJSON_GetObjectItemCaseSensitive(bind, "data");
@@ -836,73 +1090,37 @@ static esp_err_t login_handler(httpd_req_t *req)
     }
     if (!devs || !cJSON_IsArray(devs)) {
         cJSON_Delete(bind);
-        send_json(req, "{\"err\":\"读取打印机列表失败\"}");
-        free(rsp);
+        send_json(req, "{\"err\":\"读取打印机列表失败，可重试或手动填写\"}");
         return ESP_OK;
     }
-
-    device_config_t cfg;
-    memset(&cfg, 0, sizeof(cfg));
-    config_load(&cfg);                 // 保留 WiFi 槽
-    strlcpy(cfg.bambu_uid, uid, sizeof(cfg.bambu_uid));
-    strlcpy(cfg.bambu_token, token, sizeof(cfg.bambu_token));
-
-    char names[128] = "";
-    int count = 0;
-    cJSON *d = NULL;
-    cJSON_ArrayForEach(d, devs) {
-        const char *sn = json_gets(d, "dev_id");
-        if (!sn || !sn[0]) continue;
-        if (count >= CFG_MACHINE_MAX) break;
-        strlcpy(cfg.bambu_sn[count], sn, sizeof(cfg.bambu_sn[count]));
-        const char *nm = json_gets(d, "name");
-        utf8_copy(cfg.bambu_name[count], sizeof(cfg.bambu_name[count]), nm);
-        if (count > 0) strlcat(names, ",", sizeof(names));
-        if (nm && nm[0]) strlcat(names, nm, sizeof(names));
-        else {
-            char fallback[24];
-            snprintf(fallback, sizeof(fallback), "%d号机", count + 1);
-            strlcat(names, fallback, sizeof(names));
-        }
-        count++;
+    int candidates = cJSON_GetArraySize(devs);
+    if (candidates > DISCOVERY_LIMIT) candidates = DISCOVERY_LIMIT;
+    printer_discovery_t *draft = calloc(1, sizeof(*draft) + (size_t)candidates * sizeof(draft->devices[0]));
+    if (!draft) {
+        cJSON_Delete(bind);
+        send_json(req, "{\"err\":\"内存不足，无法读取打印机，请重试\"}");
+        return ESP_OK;
     }
+    strlcpy(draft->uid, uid, sizeof(draft->uid));
+    strlcpy(draft->token, token, sizeof(draft->token));
+    collect_cloud_printers(draft, devs, candidates);
     cJSON_Delete(bind);
-    free(rsp);
-
-    if (count == 0) {
+    if (draft->count == 0) {
         send_json(req, "{\"err\":\"账号下没有打印机，请先在拓竹 App 绑定\"}");
+        free(draft);
         return ESP_OK;
     }
-    for (int i = count; i < CFG_MACHINE_MAX; i++) {
-        cfg.bambu_sn[i][0] = 0;
-        cfg.bambu_name[i][0] = 0;
-    }
-    if (config_wifi_count(&cfg) == 0) {
-        send_json(req, "{\"err\":\"请先完成第 1 步：连接 WiFi\"}");
+    if (draft->count <= CFG_MACHINE_MAX && !draft->more) {
+        save_cloud_printers(req, draft, NULL, draft->count);
+        free(draft);
         return ESP_OK;
     }
-
-    bool ok = config_save(&cfg);
-    if (ok) config_mark_provisioned();
-    ESP_LOGI(TAG, "短信登录配置%s: uid=%s 机器=%d 台 WiFi=%d 组",
-             ok ? "成功" : "失败", cfg.bambu_uid, count, config_wifi_count(&cfg));
-    if (!ok) {
-        send_json(req, "{\"err\":\"NVS 写入失败，请重试\"}");
-        return ESP_OK;
-    }
-
-    char esc_names[160];
-    json_str(names, esc_names, sizeof(esc_names));
-    snprintf(s_buf, SBUF, "{\"ok\":1,\"count\":%d,\"names\":\"%s\"}", count, esc_names);
-    send_json(req, s_buf);
-
-    if (s_status && bsp_lvgl_lock(500)) {
-        lv_label_set_text(s_status, "已登录，即将重启...");
-        lv_obj_set_style_text_color(s_status, lv_color_hex(0x34D97B), 0);
-        bsp_lvgl_unlock();
-    }
-    schedule_restart(5000);
-    return ESP_OK;
+    draft->session = ++s_discovery_session;
+    draft->expires = esp_timer_get_time() + DISCOVERY_TIMEOUT_US;
+    esp_err_t result = send_discovery(req, draft);
+    if (result == ESP_OK) s_pending_discovery = draft;
+    else free(draft);
+    return result;
 }
 
 // 删除一组 WiFi(按槽位下标)
@@ -936,44 +1154,86 @@ static esp_err_t delwifi_handler(httpd_req_t *req)
 // 保存拓竹账号(WiFi 由 addwifi 单独管理,这里不动 WiFi 槽)
 static esp_err_t save_handler(httpd_req_t *req)
 {
-    static char buf[1200];
-    static char out[128];
-    if (read_body(req, buf, sizeof(buf)) < 0) return ESP_FAIL;
-
     device_config_t cfg;
-    memset(&cfg, 0, sizeof(cfg));
-    config_load(&cfg);          // 先取旧值:WiFi 槽保留
-    form_field(buf, "uid",   cfg.bambu_uid,   sizeof(cfg.bambu_uid));
-    form_field(buf, "token", cfg.bambu_token, sizeof(cfg.bambu_token));
-    // 多机:sn1..sn4 / name1..name4(1 号机必填,其余可空)
+    // URL encoding can triple every input byte. The keys and delimiters fit in 128 bytes.
+    size_t maximum = 3 * (sizeof(cfg.bambu_uid) + sizeof(cfg.bambu_token) +
+                          sizeof(cfg.bambu_sn) + sizeof(cfg.bambu_name)) + 128;
+    if ((size_t)req->content_len > maximum) {
+        send_json(req, "{\"err\":\"表单超过最大长度\"}");
+        return ESP_OK;
+    }
+    if (!config_load(&cfg)) {
+        send_json(req, "{\"err\":\"读取原配置失败，请重试\"}");
+        return ESP_OK;
+    }
+    size_t size = (size_t)req->content_len + 1;
+    char *buf = malloc(size);
+    if (!buf) {
+        send_json(req, "{\"err\":\"内存不足，请重试\"}");
+        return ESP_OK;
+    }
+    if (read_body(req, buf, size) < 0) {
+        free(buf);
+        return ESP_FAIL;
+    }
+    bool valid = form_field(buf, "uid", cfg.bambu_uid, sizeof(cfg.bambu_uid)) &&
+                 form_field(buf, "token", cfg.bambu_token, sizeof(cfg.bambu_token));
     for (int i = 0; i < CFG_MACHINE_MAX; i++) {
         char key[8];
         snprintf(key, sizeof(key), "sn%d", i + 1);
-        form_field(buf, key, cfg.bambu_sn[i], sizeof(cfg.bambu_sn[i]));
+        valid &= form_field(buf, key, cfg.bambu_sn[i], sizeof(cfg.bambu_sn[i]));
         snprintf(key, sizeof(key), "name%d", i + 1);
-        form_field(buf, key, cfg.bambu_name[i], sizeof(cfg.bambu_name[i]));
+        valid &= form_field(buf, key, cfg.bambu_name[i], sizeof(cfg.bambu_name[i]));
+    }
+    free(buf);
+    if (!valid) {
+        send_json(req, "{\"err\":\"字段编码有误或超过长度限制\"}");
+        return ESP_OK;
+    }
+
+    int count = 0;
+    for (int i = 0; i < CFG_MACHINE_MAX; i++) {
+        if (!cfg.bambu_sn[i][0]) continue;
+        if (!printer_serial_valid(cfg.bambu_sn[i], sizeof(cfg.bambu_sn[i]))) {
+            send_json(req, "{\"err\":\"打印机序列号格式不正确\"}");
+            return ESP_OK;
+        }
+        for (int j = 0; j < count; j++) {
+            if (!strcmp(cfg.bambu_sn[i], cfg.bambu_sn[j])) {
+                send_json(req, "{\"err\":\"打印机序列号重复\"}");
+                return ESP_OK;
+            }
+        }
+        if (count != i) {
+            memcpy(cfg.bambu_sn[count], cfg.bambu_sn[i], sizeof(cfg.bambu_sn[i]));
+            memcpy(cfg.bambu_name[count], cfg.bambu_name[i], sizeof(cfg.bambu_name[i]));
+        }
+        count++;
+    }
+    for (int i = count; i < CFG_MACHINE_MAX; i++) {
+        cfg.bambu_sn[i][0] = 0;
+        cfg.bambu_name[i][0] = 0;
     }
 
     if (config_wifi_count(&cfg) == 0) {
         send_json(req, "{\"err\":\"请先在上面添加至少一组 WiFi\"}");
         return ESP_OK;
     }
-    if (!cfg.bambu_uid[0] || !cfg.bambu_token[0] || !cfg.bambu_sn[0][0]) {
-        send_json(req, "{\"err\":\"User ID / Token / 1号机序列号 必填\"}");
+    if (!cfg.bambu_uid[0] || !cfg.bambu_token[0] || !count) {
+        send_json(req, "{\"err\":\"请填写 User ID、Token 和至少一台打印机序列号\"}");
         return ESP_OK;
     }
 
     bool ok = config_save(&cfg);
     if (ok) config_mark_provisioned();
-    ESP_LOGI(TAG, "配置保存%s: uid=%s WiFi=%d 组 机器=%d 台", ok ? "成功" : "失败",
-             cfg.bambu_uid, config_wifi_count(&cfg), config_machine_count(&cfg));
+    ESP_LOGI(TAG, "配置保存%s: WiFi=%d 组 机器=%d 台", ok ? "成功" : "失败",
+             config_wifi_count(&cfg), count);
 
     if (!ok) {
         send_json(req, "{\"err\":\"NVS 写入失败,请重试\"}");
         return ESP_OK;
     }
-    snprintf(out, SBUF, "{\"ok\":1}");
-    send_json(req, out);
+    send_json(req, "{\"ok\":1}");
 
     // 屏幕同步提示(网页线程,操作 LVGL 必须加锁)
     if (s_status && bsp_lvgl_lock(500)) {
@@ -990,7 +1250,7 @@ static void start_web(void)
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.server_port = 80;
     config.stack_size = 8192;         // HTTP 表单 + TLS 握手(12KB 会挤占 TLS 堆内存)
-    config.max_uri_handlers = 13;     // 现有 12 个 URI(默认 8 会注册失败)
+    config.max_uri_handlers = 13;     // 含打印机选择接口
     config.task_priority = 4;
     httpd_handle_t server = NULL;
     if (httpd_start(&server, &config) != ESP_OK) {
@@ -1008,6 +1268,7 @@ static void start_web(void)
     httpd_uri_t netstatus = { .uri = "/netstatus", .method = HTTP_GET,  .handler = netstatus_handler, .user_ctx = NULL };
     httpd_uri_t sendcode  = { .uri = "/sendcode",  .method = HTTP_POST, .handler = sendcode_handler,  .user_ctx = NULL };
     httpd_uri_t login     = { .uri = "/login",     .method = HTTP_POST, .handler = login_handler,     .user_ctx = NULL };
+    httpd_uri_t discover  = { .uri = "/discover",  .method = HTTP_POST, .handler = discover_handler,  .user_ctx = NULL };
     httpd_uri_t nettest   = { .uri = "/nettest",   .method = HTTP_GET,  .handler = nettest_handler,   .user_ctx = NULL };
     httpd_register_uri_handler(server, &root);
     httpd_register_uri_handler(server, &save);
@@ -1020,6 +1281,7 @@ static void start_web(void)
     httpd_register_uri_handler(server, &netstatus);
     httpd_register_uri_handler(server, &sendcode);
     httpd_register_uri_handler(server, &login);
+    httpd_register_uri_handler(server, &discover);
     httpd_register_uri_handler(server, &nettest);
     ESP_LOGI(TAG, "HTTP server started :80");
 }
@@ -1031,7 +1293,7 @@ bool app_provision_needed(void)
     device_config_t cfg;
     if (!config_load(&cfg)) return true;
     if (config_wifi_count(&cfg) > 0 && cfg.bambu_uid[0] &&
-        cfg.bambu_token[0] && cfg.bambu_sn[0][0])
+        cfg.bambu_token[0] && config_machine_count(&cfg) > 0)
         return false;                                       // NVS 已配好
     // NVS 未配,但 secrets.h 有真值(老机器兼容,刷了硬编码版的直接用)
     if (strncmp(CFG_WIFI_SSID, "YOUR_", 5) != 0 &&
@@ -1045,18 +1307,14 @@ static bool s_ap_started;
 void app_provision_start(void)
 {
     if (s_ap_started) return;
-    s_ap_started = true;
     ESP_LOGI(TAG, "进入配网模式");
 
-    // NVS 必须先初始化:WiFi 驱动依赖 NVS(否则 esp_wifi_init 报 NOT_INITIALIZED)。
-    // 整包从 0x0 烧后 NVS 分区可能无效,需 erase 重建。
     esp_err_t nvs_r = nvs_flash_init();
-    if (nvs_r == ESP_ERR_NVS_NO_FREE_PAGES ||
-        nvs_r == ESP_ERR_NVS_NEW_VERSION_FOUND) {
-        ESP_ERROR_CHECK(nvs_flash_erase());
-        nvs_r = nvs_flash_init();
+    if (nvs_r != ESP_OK) {
+        ESP_LOGE(TAG, "Could not open saved settings: %s", esp_err_to_name(nvs_r));
+        return;
     }
-    ESP_ERROR_CHECK(nvs_r);
+    s_ap_started = true;
 
     ESP_ERROR_CHECK(esp_netif_init());
     esp_event_loop_create_default();   // 幂等:已建则忽略返回值

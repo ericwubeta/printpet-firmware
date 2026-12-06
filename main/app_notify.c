@@ -1,5 +1,6 @@
 // Fixed character phrases in Flash, decoded256 samples at a time.
 #include "app_notify.h"
+#include "app_config.h"
 #include "app_settings.h"
 #include "app_spirit_skins.h"
 #include "spirit_adpcm.h"
@@ -15,10 +16,22 @@
 #include <stdint.h>
 
 static atomic_uint s_busy;
-static atomic_uint s_pending[4];
-static atomic_uint s_epoch[4];
+static atomic_uint s_pending[CFG_MACHINE_MAX];
+static atomic_uint s_epoch[CFG_MACHINE_MAX];
 static unsigned s_cursor;
-#define EPOCH_MASK 0x3fffffu
+
+enum {
+    SKIN_MASK = 7,
+    MACHINE_SHIFT = 3,
+    MACHINE_MASK = 7,
+    KIND_SHIFT = 6,
+    KIND_MASK = 15,
+    REQUEST_PRESENT = 1u << 10,
+    EPOCH_SHIFT = 11,
+};
+#define EPOCH_MASK (UINT32_MAX >> EPOCH_SHIFT)
+_Static_assert(CFG_MACHINE_MAX <= MACHINE_MASK + 1, "Voice request must fit the printer index");
+_Static_assert(SPIRIT_SKIN_COUNT <= SKIN_MASK + 1, "Voice request must fit the skin index");
 
 // Verbatim text of the 20 linked ADPCM clips
 // (assets/images/print-spirit/v210-voice-v01/manifest.json). The bubble only
@@ -55,14 +68,17 @@ static const char *const s_page_text[4][3][2] = {
 static unsigned priority(unsigned request)
 {
     if(!request) return 0;
-    unsigned kind=(request>>5)&15;
+    unsigned kind=(request >> KIND_SHIFT) & KIND_MASK;
     return kind==3 ? 5 : kind==4 ? 4 : kind==1 ? 3 : kind==2 ? 2 : 1;
 }
 
 static unsigned pending_priority(void)
 {
     unsigned best=0;
-    for(unsigned i=0;i<4;i++) { unsigned p=priority(atomic_load(&s_pending[i]));if(p>best)best=p; }
+    for (unsigned i = 0; i < CFG_MACHINE_MAX; i++) {
+        unsigned pending = priority(atomic_load(&s_pending[i]));
+        if (pending > best) best = pending;
+    }
     return best;
 }
 
@@ -70,8 +86,8 @@ static unsigned take_next(void)
 {
     unsigned best=pending_priority();
     if(!best) return 0;
-    for(unsigned j=1;j<=4;j++) {
-        unsigned i=(s_cursor+j)%4;
+    for (unsigned j = 1; j <= CFG_MACHINE_MAX; j++) {
+        unsigned i = (s_cursor + j) % CFG_MACHINE_MAX;
         if(priority(atomic_load(&s_pending[i]))==best) {
             s_cursor=i;
             return atomic_exchange_explicit(&s_pending[i],0,memory_order_acquire);
@@ -89,8 +105,10 @@ static void speech_worker(void *argument)
     for (;;) {
         unsigned request=take_next();
         if(!request) break;
-        unsigned skin=request&7, machine=(request>>3)&3, kind=(request>>5)&15;
-        unsigned epoch=request>>10;
+        unsigned skin = request & SKIN_MASK;
+        unsigned machine = (request >> MACHINE_SHIFT) & MACHINE_MASK;
+        unsigned kind = (request >> KIND_SHIFT) & KIND_MASK;
+        unsigned epoch = request >> EPOCH_SHIFT;
         const spirit_voice_clip_t *clip;
         if (skin >= 4) {
             clip = spirit_external_voice(skin, kind);
@@ -120,8 +138,8 @@ static void play_clip(const spirit_voice_clip_t *clip, unsigned request, unsigne
     if(bsp_audio_set_format(rate,16,1)!=ESP_OK) return;
     bsp_audio_set_volume((uint8_t)app_settings_volume());
     spirit_adpcm_t state={0}; int16_t buffer[256];
+    unsigned machine = (request >> MACHINE_SHIFT) & MACHINE_MASK;
     for(uint32_t at=0; at<clip->samples;) {
-        unsigned machine=(request>>3)&3;
         if(epoch!=(atomic_load(&s_epoch[machine])&EPOCH_MASK) || pending_priority()>priority(request)) break;
         unsigned count=clip->samples-at>256 ? 256 : clip->samples-at;
         for(unsigned i=0; i<count; i++,at++) {
@@ -151,7 +169,7 @@ void app_notify_poll(void)
 
 void app_notify_epoch(int machine)
 {
-    if(machine>=0 && machine<4) {
+    if(machine>=0 && machine<CFG_MACHINE_MAX) {
         atomic_fetch_add(&s_epoch[machine],1);
         atomic_store(&s_pending[machine],0);
     }
@@ -182,10 +200,10 @@ void app_notify_page_voice(int machine, unsigned skin, unsigned page, unsigned v
 
 void app_notify_voice(int machine, unsigned skin, unsigned kind)
 {
-    if(machine<0 || machine>=4 || skin>=SPIRIT_SKIN_COUNT || kind>10) return;
+    if(machine<0 || machine>=CFG_MACHINE_MAX || skin>=SPIRIT_SKIN_COUNT || kind>10) return;
     if (skin >= 4 && !spirit_external_voice(skin, kind)) return;
-    // 3 role bits + 2 printer bits + 4 kind bits + valid bit + 22 epoch bits.
-    unsigned request=0x200u|skin|((unsigned)machine<<3)|(kind<<5)|((atomic_load(&s_epoch[machine])&EPOCH_MASK)<<10);
+    unsigned request = REQUEST_PRESENT | skin | ((unsigned)machine << MACHINE_SHIFT) |
+                       (kind << KIND_SHIFT) | ((atomic_load(&s_epoch[machine]) & EPOCH_MASK) << EPOCH_SHIFT);
     unsigned pending=atomic_load(&s_pending[machine]);
     if(pending && priority(pending)>priority(request)) return;
     atomic_store_explicit(&s_pending[machine],request,memory_order_release);

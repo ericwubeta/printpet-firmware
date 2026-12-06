@@ -43,7 +43,7 @@ def main():
     if a.inputs_manifest:
         selected = json.loads(a.inputs_manifest.read_text(encoding='utf-8'))
         require(selected.get('format') == 'printpet-selected-build-v1', 'Unknown build input manifest')
-        require(selected.get('version') in {'2.0.2', '2.0.3', '2.0.6'}, 'Unsupported selected application version')
+        require(selected.get('version') in {'2.0.2', '2.0.3', '2.0.6', '2.0.7'}, 'Unsupported selected application version')
         require(selected.get('target') == 'esp32c3' and selected.get('flashBytes') == 0x800000,
                 'Selected build targets the wrong hardware')
         require(selected.get('resourcesSha256') == expected['resources'], 'Wrong fixed resource selection')
@@ -51,6 +51,9 @@ def main():
         require(len(digest) == 64 and all(c in '0123456789abcdef' for c in digest), 'Invalid selected app SHA')
         expected['application'] = digest
         version = selected['version']
+    # The 2.0.7 application needs a 4 KiB dictionary to fit before the
+    # completion sector. Older manifests keep their original encoding.
+    window_bits = 12 if version == '2.0.7' else 11
     for name, file, dest in [('application', a.application, 0x370000),
                              ('resources', a.resources, 0x10000)]:
         raw = file.read_bytes()
@@ -66,7 +69,7 @@ def main():
                 require(len(raw) == selected.get('applicationBytes'), 'Selected application size differs')
         else:
             require(len(raw) <= 0x300000, 'Resource image exceeds its fixed partition')
-        c = zlib.compressobj(level=9, wbits=11)
+        c = zlib.compressobj(level=9, wbits=window_bits)
         packed = c.compress(raw) + c.flush()
         require(zlib.decompress(packed) == raw, 'Compression roundtrip failed')
         d = dict(name=name, source=cursor, destination=dest,
@@ -80,14 +83,14 @@ def main():
     require(res['source'] >= ALIGN(res['destination'] + res['rawBytes'], 0x1000),
             'Resource destination overlaps its compressed source')
     manifest = dict(format='printpet-community-compressed-v1', version=version,
-                    windowBits=11, imageBytes=LIMIT, markerOffset=DONE,
+                    windowBits=window_bits, imageBytes=LIMIT, markerOffset=DONE,
                     protectedStart=LIMIT, protectedEnd=0x370000,
                     parts=descriptors, physicalValidation='not_run')
     (a.output / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
     def bytes_c(hexdigest):
         return '{' + ','.join('0x' + hexdigest[i:i+2] for i in range(0, 64, 2)) + '}'
     header = [f'/* Generated from selected {version} bytes by tools/community/prepare.py. */',
-              '#pragma once', '#define PP_WINDOW 2048', '#define PP_DONE_OFFSET 0x30f000',
+              '#pragma once', f'#define PP_WINDOW {1 << window_bits}', '#define PP_DONE_OFFSET 0x30f000',
               'static const pp_image_t images[] = {']
     for d in descriptors:
         header.append('    {%s,%s,%d,%d,%s,%s},' %

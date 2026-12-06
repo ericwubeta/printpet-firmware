@@ -1,9 +1,6 @@
-# Spirit 2.0.6 community single-file installer
+# Spirit 2.0.7 community single-file installer
 
-This branch builds the Spirit 2.0.6 community installer. Users can view external
-spools alongside AMS, see the last-known spool during reconnect, and avoid a
-receiver allocation failure that previously interrupted cloud monitoring. The
-application is bound to its exact SHA and version by an explicit input manifest.
+This branch builds the Spirit 2.0.7 community installer. The app monitors up to eight printers, with four per overview page. This release restores speech on detail pages and assembles split status reports. The application is bound to its exact SHA and version by an explicit input manifest.
 Historical tags and release files are unchanged. The community artifact uses its
 own first-boot installer; the separate sparse recovery ZIP uses a standard loader.
 
@@ -18,7 +15,7 @@ The progress-screen revision on this branch addresses the silent wait during
 first-start unpacking. It shows PREPARING, a progress bar and KEEP POWER ON before
 the application starts. A failed installation shows SETUP STOPPED / REINSTALL.
 Completed installs skip this screen on subsequent boots. See
-[current validation](COMMUNITY-VALIDATION.json) for this exact artifact's tests.
+[current validation](COMMUNITY-207-VALIDATION.json) for this exact artifact's tests.
 
 Keep power connected while the progress screen advances and the bootloader
 expands and verifies the application and resources. Once finished, setup opens automatically. Community installation
@@ -38,10 +35,10 @@ reinstall the same complete community file. Do not use erase-all.
 - Original partition table: unchanged. Application at `0x370000`, resources at
   `0x10000`, read-only cardid at `0x356000`.
 - Community file: bootloader at zero; partition table at `0x8000`; compressed
-  application at `0x10000`; compressed resources at `0x268000`; completion record
+  application at `0x10000`; compressed resources at `0x265000`; completion record
   at `0x30f000`. The whole final sector is initially FF so reinstall clears an
   old completion record.
-- A low-level ROM inflater uses a 2 KiB dictionary and a 128-byte input buffer.
+- A low-level ROM inflater uses a 4 KiB dictionary and a 128-byte input buffer.
   No network request, account, API key or per-device identity is embedded.
 - Target application SHA is checked first. If absent, the compressed source SHA
   must match before any application erase. Erase/write calls use fixed output
@@ -66,12 +63,13 @@ layout application upgrades that leave the suffix intact remain possible.
 
 Use ESP-IDF 5.5 for ESP32-C3 with the release's configuration and placeholder
 `main/secrets.h.example` values. Generate the pinned payload header from the
-published application and resource files:
+published application and resource files. Build the community bootloader with
+`CONFIG_BOOTLOADER_LOG_LEVEL_ERROR=y` in its separate SDK configuration.
 
 ```text
 python tools/community/prepare.py --application RELEASE_APP.bin --resources resources/spirit-resources-2.0.1.bin --inputs-manifest SELECTED-BUILD.json --output OUTPUT
-idf.py bootloader
-python tools/community/prepare.py --application RELEASE_APP.bin --resources resources/spirit-resources-2.0.1.bin --inputs-manifest SELECTED-BUILD.json --output OUTPUT --bootloader build/bootloader/bootloader.bin --partitions RELEASE_PARTITIONS.bin
+idf.py -B build-community -DSDKCONFIG=COMMUNITY_SDKCONFIG bootloader
+python tools/community/prepare.py --application RELEASE_APP.bin --resources resources/spirit-resources-2.0.1.bin --inputs-manifest SELECTED-BUILD.json --output OUTPUT --bootloader build-community/bootloader/bootloader.bin --partitions RELEASE_PARTITIONS.bin
 ```
 
 The generator rejects other application/resource hashes, overlapping payloads or
@@ -81,13 +79,12 @@ historical ZIP files with the community binary.
 
 ## Validation boundary
 
-Build and linker layout, native 32-bit inflation, byte-level interruption models
-and ESP32-C3 QEMU execution have separate evidence. See the accompanying community
+Fresh installation and interruption during both payload stages passed on ESP32-C3 QEMU. The written application and resource hashes and the retained factory region matched. See the accompanying community
 validation report for the exact artifact hashes and actual results. QEMU and
 models do not establish physical flash brownout behavior or physical-device
 acceptance. No device connection or flash operation is authorized by this file.
 
-The selected 2.0.6 application SHA256 is
-`3bcd231854718ef4bae68b0d09c1ad0472dbefd6b71af6faa2dc3cb8bf32459b`;
+The selected 2.0.7 application SHA256 is
+`d4788f3f173cc8de862b7df181144024631ee75f419c155a40e1c3b26098f4f1`;
 resources SHA256 is
 `b07a354f3fd0edcfe90c21381c00f5d341ddc831aaf08a604c74d8d5a801fd5d`.

@@ -16,6 +16,8 @@
 #include "app_boot.h"
 #include "app_identity.h"
 #include "app_provision.h"
+#include "app_reset_diag.h"
+#include "app_reset_menu.h"
 #include "app_wifi_menu.h"
 #include "app_printer.h"
 #include "app_spirit_picker.h"
@@ -132,6 +134,7 @@ static void screen_off_tick(void *arg)
     // 已确认熄屏,不再需要每秒检查;下次按键唤醒时重启。
     if (s_scr_timer) esp_timer_stop(s_scr_timer);
     s_screen_off = true;
+    app_reset_diag_note(APP_RESET_DIAG_SCREEN_OFF, usb_serial_jtag_is_connected(), -1, -1);
     ESP_LOGI(TAG, "空闲 30s,熄屏");
 }
 
@@ -150,6 +153,7 @@ static bool screen_off_on_key(bsp_btn_t button, bsp_btn_ev_t ev)
 {
     s_key_us = esp_timer_get_time();
     if (s_screen_off) {
+        app_reset_diag_note(APP_RESET_DIAG_KEY_WAKE, usb_serial_jtag_is_connected(), -1, -1);
         s_screen_off = false;
 #if CONFIG_PM_ENABLE
         if (s_awake_lock) esp_pm_lock_acquire(s_awake_lock);   // 先禁止入睡,再恢复刷新
@@ -158,6 +162,7 @@ static bool screen_off_on_key(bsp_btn_t button, bsp_btn_ev_t ev)
         bsp_lvgl_set_suspended(false);
         bsp_display_backlight((uint8_t)app_settings_brightness());
         if (s_scr_timer) esp_timer_start_periodic(s_scr_timer, 1000ULL * 1000);
+        app_reset_diag_note(APP_RESET_DIAG_SCREEN_ON, usb_serial_jtag_is_connected(), -1, -1);
         ESP_LOGI(TAG, "按键唤醒,亮屏");
         s_wake_button = button;
         s_wake_saw_long = ev == BSP_BTN_LONG;
@@ -178,13 +183,14 @@ static bool screen_off_on_key(bsp_btn_t button, bsp_btn_ev_t ev)
     return false;
 }
 
-enum { DEMO_PRINTER, DEMO_PROVISION };
+enum { DEMO_PRINTER, DEMO_PROVISION, DEMO_WIFI, DEMO_SPIRIT, DEMO_SETTINGS, DEMO_RESET };
 static const demo_entry_t DEMOS[] = {
     [DEMO_PRINTER] = { "打印机", app_printer_enter,   app_printer_exit,   app_printer_key },
     [DEMO_PROVISION] = { "配网", app_provision_enter, app_provision_exit, app_provision_key },
-    { "切网",   app_wifi_menu_enter, app_wifi_menu_exit, app_wifi_menu_key },
-    { "精灵",   app_spirit_picker_enter, app_spirit_picker_exit, app_spirit_picker_key },
-    { "设置",   app_settings_enter,  app_settings_exit,  app_settings_key },
+    [DEMO_WIFI] = { "切网", app_wifi_menu_enter, app_wifi_menu_exit, app_wifi_menu_key },
+    [DEMO_SPIRIT] = { "精灵", app_spirit_picker_enter, app_spirit_picker_exit, app_spirit_picker_key },
+    [DEMO_SETTINGS] = { "设置", app_settings_enter, app_settings_exit, app_settings_key },
+    [DEMO_RESET] = { "重启测试", app_reset_menu_enter, app_reset_menu_exit, NULL },
 };
 #define DEMO_COUNT (sizeof(DEMOS) / sizeof(DEMOS[0]))
 
@@ -212,8 +218,8 @@ static void menu_build(void) {
     s_menu_scr = ui_pixel_screen_create(APP_PRODUCT_FAMILY);
 
     for (size_t i = 0; i < DEMO_COUNT; i++) {
-        int cy = 60 + (int)i * 44;
-        s_cards[i] = ui_pixel_panel_create(s_menu_scr, 60, cy, 120, 40, UI_PAPER);
+        int cy = 56 + (int)i * 38;
+        s_cards[i] = ui_pixel_panel_create(s_menu_scr, 60, cy, 120, 34, UI_PAPER);
         s_rows[i] = lv_label_create(s_cards[i]);
         lv_obj_set_style_text_font(s_rows[i], &font_zh14, 0);
         lv_obj_set_style_text_align(s_rows[i], LV_TEXT_ALIGN_CENTER, 0);
@@ -239,6 +245,7 @@ static void process_input(bsp_btn_t btn, bsp_btn_ev_t ev) {
         if (btn == BSP_BTN_OK && ev == BSP_BTN_LONG) {     // 统一返回
             if (s_active == DEMO_PROVISION && s_reconfigure) {
                 ESP_LOGI(TAG, "Leaving provisioning to resume monitoring");
+                app_reset_diag_note(APP_RESET_DIAG_RESTART, usb_serial_jtag_is_connected(), -1, -1);
                 esp_restart();
                 return;
             }
@@ -250,7 +257,7 @@ static void process_input(bsp_btn_t btn, bsp_btn_ev_t ev) {
             }
             DEMOS[s_active].exit();
             enter_menu();
-        } else {
+        } else if (DEMOS[s_active].key) {
             DEMOS[s_active].key(btn, ev);
         }
     } else if (ev == BSP_BTN_CLICK) {
@@ -263,6 +270,7 @@ static void process_input(bsp_btn_t btn, bsp_btn_ev_t ev) {
                 // Keep enough heap for the HTTPS handshake by booting without MQTT.
                 s_provision_restart = PROVISION_RESTART_MAGIC;
                 ESP_LOGI(TAG, "Restart requested for provisioning");
+                app_reset_diag_note(APP_RESET_DIAG_RESTART, usb_serial_jtag_is_connected(), -1, -1);
                 esp_restart();
                 return;
             }
@@ -325,6 +333,7 @@ void app_main(void) {
 
     app_spirit_skins_init();
     app_settings_init();                                    // 读取音量/亮度
+    app_reset_diag_init();
 
     bsp_i2c_init();
     bsp_i2c_scan();
@@ -359,12 +368,15 @@ void app_main(void) {
         ESP_LOGE(TAG, "Button dispatch unavailable; monitoring remains visible");
     }
     s_ok[1] = true;                                        // 配网页常驻可用(修:原来进不去)
-    s_ok[2] = true;                                        // 切网页:依赖已保存 WiFi 列表
-    s_ok[3] = s_ok[0];                                     // 精灵选择依赖按键
-    s_ok[4] = s_ok[0];                                     // 设置页依赖按键
+    s_ok[DEMO_WIFI] = true;
+    s_ok[DEMO_SPIRIT] = s_ok[DEMO_PRINTER];
+    s_ok[DEMO_SETTINGS] = s_ok[DEMO_PRINTER];
+    s_ok[DEMO_RESET] = s_ok[DEMO_PRINTER];
     bsp_audio_init();                                       // 提示音(完成/失败/HMS)
     bsp_audio_set_volume((uint8_t)app_settings_volume());   // 菜单里设置的音量
     bsp_battery_init();                                     // 状态栏电量
+    app_reset_diag_note(APP_RESET_DIAG_BOOT_READY, usb_serial_jtag_is_connected(),
+                        bsp_battery_mv(), bsp_battery_soc());
 
     // 开机动画(拓竹 logo)→ 直接进打印机监控页
     if (bsp_lvgl_lock(1000)) { app_boot_show(boot_done); bsp_lvgl_unlock(); }

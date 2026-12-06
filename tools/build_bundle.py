@@ -18,7 +18,7 @@ def main():
             raise RuntimeError('Wrong selected ESP-IDF5.5 stock ESP32-C3 bootloader')
     items=[('bootloader',stock),('partitions',a.build/'partition_table/partition-table.bin'),('application',a.build/'passport_printer.bin')]
     if product=='Spirit':
-        resource_version='2.0.1' if version in {'2.0.2', '2.0.3', '2.0.6'} else version
+        resource_version='2.0.1' if version in {'2.0.2', '2.0.3', '2.0.6', '2.0.7'} else version
         items.append(('resources',root/f'resources/spirit-resources-{resource_version}.bin'))
     parts=[]
     for role,src in items:

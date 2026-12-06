@@ -1,8 +1,8 @@
-# Core host checks
+# Spirit host checks
 
 These checks use dummy printer/account data and never connect to Bambu Cloud or a printer.
 
-`test_mqtt_readonly` compiles the actual `main/app_mqtt.c` and telemetry parser with transport, timer and configuration fixtures. It checks that outgoing JSON is limited to `pushall` and `get_version` on the correct topic. It exercises 1–4 printers, boot-time client ID uniqueness, an immediate connect callback, polling, transport disconnect and reconnect, retention and replacement of external spool data, and isolation between printer snapshots.
+`test_mqtt_readonly` compiles the actual MQTT transport and telemetry parser against configuration, allocator, transport and timer fixtures. It checks that one to eight configured printers allocate exactly that many snapshots and that startup failures release all allocations before a retry. It also covers read-only requests, external spool data across reconnects, isolation between printers, 8,000 split reports and rejection of incomplete or oversized reports.
 
 `test_ui_readonly` compiles the actual Core page implementation and LVGL. It covers the no-report page set, 0–4 AMS, forward/backward wrapping, progress ETA toggling, detail-page refresh and 2–4-printer overview/detail reentry. No control label/object may be constructed. Generated PPM captures contain only synthetic fixtures.
 
