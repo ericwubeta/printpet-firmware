@@ -1,9 +1,9 @@
-# PrintPet Spirit 2.0.7
+# PrintPet Spirit 2.0.8
 
 English | [简体中文](README.zh_CN.md)
 
 Monitor up to eight printers on a single Bambu China-region account, with
-four per overview page. [Release and downloads](https://github.com/ericwubeta/printpet-firmware/releases/tag/v2.0.7)
+four per overview page. Version 2.0.8 expands Simplified and Traditional Chinese font coverage and fixes missing characters in escaped job names. [Release and downloads](https://github.com/ericwubeta/printpet-firmware/releases/tag/v2.0.8)
 
 The [community installer](docs/COMMUNITY-INSTALL.md) shows first-install progress
 and requires setting up Wi-Fi and the account again. Six spirits, short voice
@@ -35,7 +35,7 @@ idf.py app
 python tools/build_bundle.py --build build --output dist --stock-bootloader STOCK_BOOTLOADER.bin
 ```
 
-See the [release notes and test scope](docs/RELEASE_SPIRIT_2.0.7.md).
+See the [release notes and test scope](docs/RELEASE_SPIRIT_2.0.8.md).
 
 See [firmware licensing](LICENSING.md) for terms covering the software, inherited code and media.
 

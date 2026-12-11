@@ -1,6 +1,6 @@
-# Spirit 2.0.7 community single-file installer
+# Spirit 2.0.8 community single-file installer
 
-This branch builds the Spirit 2.0.7 community installer. The app monitors up to eight printers, with four per overview page. This release restores speech on detail pages and assembles split status reports. The application is bound to its exact SHA and version by an explicit input manifest.
+This branch builds the Spirit 2.0.8 community installer. The app monitors up to eight printers, with four per overview page. This release expands Simplified and Traditional Chinese glyph coverage and decodes JSON Unicode escapes in job names. The application is bound to its exact SHA and version by an explicit input manifest.
 Historical tags and release files are unchanged. The community artifact uses its
 own first-boot installer; the separate sparse recovery ZIP uses a standard loader.
 
@@ -15,7 +15,7 @@ The progress-screen revision on this branch addresses the silent wait during
 first-start unpacking. It shows PREPARING, a progress bar and KEEP POWER ON before
 the application starts. A failed installation shows SETUP STOPPED / REINSTALL.
 Completed installs skip this screen on subsequent boots. See
-[current validation](COMMUNITY-207-VALIDATION.json) for this exact artifact's tests.
+[current validation](COMMUNITY-208-VALIDATION.json) for this exact artifact's tests.
 
 Keep power connected while the progress screen advances and the bootloader
 expands and verifies the application and resources. Once finished, setup opens automatically. Community installation
@@ -84,7 +84,7 @@ validation report for the exact artifact hashes and actual results. QEMU and
 models do not establish physical flash brownout behavior or physical-device
 acceptance. No device connection or flash operation is authorized by this file.
 
-The selected 2.0.7 application SHA256 is
-`d4788f3f173cc8de862b7df181144024631ee75f419c155a40e1c3b26098f4f1`;
+The selected 2.0.8 application SHA256 is
+`2369b5cf1f8badea520376fab149cb64558bc728b5cce6435673971ac292df5b`;
 resources SHA256 is
 `b07a354f3fd0edcfe90c21381c00f5d341ddc831aaf08a604c74d8d5a801fd5d`.

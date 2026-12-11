@@ -43,7 +43,7 @@ def main():
     if a.inputs_manifest:
         selected = json.loads(a.inputs_manifest.read_text(encoding='utf-8'))
         require(selected.get('format') == 'printpet-selected-build-v1', 'Unknown build input manifest')
-        require(selected.get('version') in {'2.0.2', '2.0.3', '2.0.6', '2.0.7'}, 'Unsupported selected application version')
+        require(selected.get('version') in {'2.0.2', '2.0.3', '2.0.6', '2.0.7', '2.0.8'}, 'Unsupported selected application version')
         require(selected.get('target') == 'esp32c3' and selected.get('flashBytes') == 0x800000,
                 'Selected build targets the wrong hardware')
         require(selected.get('resourcesSha256') == expected['resources'], 'Wrong fixed resource selection')
@@ -53,7 +53,7 @@ def main():
         version = selected['version']
     # The 2.0.7 application needs a 4 KiB dictionary to fit before the
     # completion sector. Older manifests keep their original encoding.
-    window_bits = 12 if version == '2.0.7' else 11
+    window_bits = 12 if version in {'2.0.7', '2.0.8'} else 11
     for name, file, dest in [('application', a.application, 0x370000),
                              ('resources', a.resources, 0x10000)]:
         raw = file.read_bytes()

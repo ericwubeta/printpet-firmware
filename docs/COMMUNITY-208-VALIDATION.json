@@ -1,0 +1,16 @@
+{
+  "version": "2.0.8",
+  "firmwareSha256": "57f53f5206558cb742d3d78415203d88667dc015476559eaf8f36911a8972ee9",
+  "bytes": 3211264,
+  "formalApplicationSha256": "2369b5cf1f8badea520376fab149cb64558bc728b5cce6435673971ac292df5b",
+  "resourceSha256": "b07a354f3fd0edcfe90c21381c00f5d341ddc831aaf08a604c74d8d5a801fd5d",
+  "qemu": {
+    "freshInstallation": true,
+    "vendorRegionVerified": true,
+    "interruptionRecovery": [
+      "application_incomplete",
+      "resources_incomplete"
+    ]
+  },
+  "completeInstallerFlashedPhysically": false
+}

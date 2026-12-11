@@ -11,25 +11,6 @@ static void copy_string(char *out, const char *in, size_t n)
     if (n) { size_t k = strlen(in); if (k >= n) k = n - 1; memcpy(out, in, k); out[k] = 0; }
 }
 #define strlcpy copy_string
-// 任务名保留 UTF-8(中文字体已嵌入):只剥掉控制字符,截断时保证
-// 不会从多字节汉字中间切断(否则产生非法 UTF-8 序列导致乱码)。
-static void sanitize_job(const char *in, char *out, int n)
-{
-    int w = 0;
-    while (*in && w < n - 1) {
-        unsigned char c = (unsigned char)*in;
-        if (c < 0x20) { in++; continue; }                 // 剥控制字符
-        int clen = 1;
-        if (c >= 0xE0) clen = 3;                          // 3 字节中文
-        else if (c >= 0xC0) clen = 2;                     // 2 字节
-        if (w + clen >= n) break;                         // 放不下整字则截断
-        for (int i = 0; i < clen && in[i]; i++) out[w++] = in[i];
-        in += clen;
-    }
-    out[w] = 0;
-    while (w > 0 && (unsigned char)out[w - 1] < 0x20) out[--w] = 0; // 尾随清理
-    if (w == 0) snprintf(out, n, "等待任务");
-}
 
 static uint32_t parse_color(const char *hex)
 {
@@ -238,6 +219,126 @@ static bool jstr(const char *v, const char *ve, char *out, int n)
         out[w++] = *p++;
     }
     out[w] = 0;
+    return true;
+}
+
+// Decode the job name directly into a bounded UTF-8 buffer. The telemetry
+// cursor still avoids allocating a JSON tree for the full printer report.
+static bool job_hex4(const char *p, const char *end, uint32_t *value)
+{
+    if (end - p < 4) return false;
+    uint32_t result = 0;
+    for (int i = 0; i < 4; i++) {
+        unsigned char c = (unsigned char)p[i];
+        if (c >= '0' && c <= '9') result = (result << 4) | (c - '0');
+        else if ((c | 0x20) >= 'a' && (c | 0x20) <= 'f')
+            result = (result << 4) | ((c | 0x20) - 'a' + 10);
+        else return false;
+    }
+    *value = result;
+    return true;
+}
+
+static bool job_escape(const char **cursor, const char *end, uint32_t *value)
+{
+    const char *p = *cursor + 1;
+    if (p == end) return false;
+    char escape = *p++;
+    switch (escape) {
+    case '"': case '\\': case '/':
+        *value = (unsigned char)escape;
+        break;
+    case 'b': case 'f': case 'n': case 'r': case 't':
+        *value = 0;              // Control characters are omitted from the label.
+        break;
+    case 'u':
+        if (!job_hex4(p, end, value)) return false;
+        p += 4;
+        if (*value >= 0xD800 && *value <= 0xDBFF) {
+            uint32_t low;
+            if (end - p < 6 || p[0] != '\\' || p[1] != 'u' ||
+                !job_hex4(p + 2, end, &low) || low < 0xDC00 || low > 0xDFFF) return false;
+            *value = 0x10000 + ((*value - 0xD800) << 10) + (low - 0xDC00);
+            p += 6;
+        } else if (*value >= 0xDC00 && *value <= 0xDFFF) {
+            return false;
+        }
+        break;
+    default:
+        return false;
+    }
+    *cursor = p;
+    return true;
+}
+
+static size_t job_encode_utf8(uint32_t value, char out[4])
+{
+    if (value < 0x80) {
+        out[0] = (char)value;
+        return 1;
+    }
+    static const unsigned char prefix[] = {0, 0, 0xC0, 0xE0, 0xF0};
+    size_t width = value < 0x800 ? 2 : value < 0x10000 ? 3 : 4;
+    for (size_t i = width - 1; i > 0; i--) {
+        out[i] = (char)(0x80 | (value & 0x3F));
+        value >>= 6;
+    }
+    out[0] = (char)(prefix[width] | value);
+    return width;
+}
+
+static size_t job_utf8_width(const char *p, const char *end)
+{
+    unsigned char first = (unsigned char)p[0];
+    if (first < 0x80) return 1;
+    if (first < 0xC2 || first > 0xF4) return 0;
+    size_t width = first < 0xE0 ? 2 : first < 0xF0 ? 3 : 4;
+    if ((size_t)(end - p) < width) return 0;
+    unsigned char second = (unsigned char)p[1];
+    // Reject overlong sequences, UTF-8 surrogates and values past U+10FFFF.
+    if ((first == 0xE0 && second < 0xA0) || (first == 0xED && second >= 0xA0) ||
+        (first == 0xF0 && second < 0x90) || (first == 0xF4 && second >= 0x90)) return 0;
+    for (size_t i = 1; i < width; i++) {
+        if (((unsigned char)p[i] & 0xC0) != 0x80) return 0;
+    }
+    return width;
+}
+
+static bool decode_job_name(const char *v, const char *ve, char *out, size_t capacity)
+{
+    if (ve - v < 2 || v[0] != '"' || ve[-1] != '"') return false;
+    const char *end = ve - 1;
+    const char *p = v + 1;
+    size_t used = 0;
+    bool truncated = false;
+    while (p < end) {
+        char encoded[4];
+        const char *bytes = p;
+        size_t width;
+        if (*p == '\\') {
+            uint32_t value;
+            if (!job_escape(&p, end, &value)) return false;
+            if (value < 0x20) continue;
+            width = job_encode_utf8(value, encoded);
+            bytes = encoded;
+        } else {
+            if ((unsigned char)*p < 0x20) {
+                p++;
+                continue;
+            }
+            width = job_utf8_width(p, end);
+            if (!width) return false;
+            p += width;
+        }
+        // Once a whole character won't fit, keep only the prefix. Validate the
+        // remaining input before replacing a previously known task name.
+        if (width >= capacity - used) truncated = true;
+        if (!truncated) {
+            memcpy(out + used, bytes, width);
+            used += width;
+        }
+    }
+    out[used] = '\0';
     return true;
 }
 
@@ -694,8 +795,10 @@ void app_telemetry_merge(bambu_state_t *st, const char *data, int len, uint64_t 
     v = jpath(pr, plen, "subtask_name", &ve);
     if (!v) v = jpath(pr, plen, "gcode_file", &ve);   // X2D 部分固件用 gcode_file
     if (v) {
-        char jb[64];
-        if (jstr(v, ve, jb, sizeof(jb))) sanitize_job(jb, st->job, sizeof(st->job));
+        char job[sizeof(st->job)];
+        if (decode_job_name(v, ve, job, sizeof(job))) {
+            strlcpy(st->job, job[0] ? job : "等待任务", sizeof(st->job));
+        }
     }
 
     v = jpath(pr, plen, "net.info[0].ip", &ve);

@@ -1,5 +1,6 @@
 // Actual app_mqtt.c with deterministic transport/config fixtures; no network.
 #include "app_mqtt.h"
+#include "app_telemetry.h"
 #include "app_config.h"
 #include "app_wifi.h"
 #include "mqtt_client.h"
@@ -357,11 +358,79 @@ static int exercise_failed_start(void)
     return 0;
 }
 
+static int exercise_job_names(void)
+{
+    static const char prefix_60[] = "012345678901234567890123456789012345678901234567890123456789";
+    const struct {
+        const char *label;
+        const char *fields;
+        const char *expected;
+    } cases[] = {
+        {"raw Chinese", "\"subtask_name\":\"辽宁舰-舰艏船舱\"", "辽宁舰-舰艏船舱"},
+        {"Unicode escapes", "\"subtask_name\":\"\\u9f8d\\u8c93\\u6a21\\u578b\"", "龍貓模型"},
+        {"ASCII, raw Chinese and escapes", "\"subtask_name\":\"X2D_收纳\\u76D2_A1.3mf\"", "X2D_收纳盒_A1.3mf"},
+        {"alternate field", "\"gcode_file\":\"plate_\\u6536\\u7eb3\\u76d2.gcode\"", "plate_收纳盒.gcode"},
+        {"primary field wins", "\"gcode_file\":\"alternate\",\"subtask_name\":\"\\u4e3b任务\"", "主任务"},
+        {"escaped punctuation", "\"subtask_name\":\"folder\\/A\\\"B\\\\备份.gcode\"", "folder/A\"B\\备份.gcode"},
+        {"control characters stripped", "\"subtask_name\":\"前\\u0000\\b\\f\\n\\r\\t后\"", "前后"},
+        {"empty display name", "\"subtask_name\":\"\\u0000\\n\"", "等待任务"},
+        {"valid surrogate pair", "\"subtask_name\":\"A\\uD83D\\uDE00打印\"", "A😀打印"},
+        {"raw supplementary character", "\"subtask_name\":\"A😀打印\"", "A😀打印"},
+        {"bad hex preserves old name", "\"subtask_name\":\"损坏\\u123Z任务\"", "原任务"},
+        {"short escape preserves old name", "\"subtask_name\":\"损坏\\u12\"", "原任务"},
+        {"lone low surrogate preserves old name", "\"subtask_name\":\"\\uDE00\"", "原任务"},
+        {"unpaired high surrogate preserves old name", "\"subtask_name\":\"\\uD83D\\u6536\"", "原任务"},
+        {"invalid raw UTF-8 preserves old name", "\"subtask_name\":\"\xc0\xaf\"", "原任务"},
+        {"missing field preserves old name", "\"mc_percent\":25", "原任务"}
+    };
+    int failures = 0;
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        bambu_state_t state = {.job = "原任务"};
+        char payload[192];
+        int length = snprintf(payload, sizeof(payload), "{\"print\":{%s}}", cases[i].fields);
+        assert(length > 0 && length < (int)sizeof(payload));
+        app_telemetry_merge(&state, payload, length, 1000);
+        if (strcmp(state.job, cases[i].expected)) {
+            fprintf(stderr, "%s: got [%s], expected [%s]\n", cases[i].label, state.job, cases[i].expected);
+            failures++;
+        }
+    }
+
+    const struct {
+        const char *tail;
+        const char *expected_tail;
+    } boundaries[] = {
+        {"盒", "盒"},
+        {"\\u76d2", "盒"},
+        {"A盒suffix", "A"},
+        {"A\\u76d2suffix", "A"},
+        {"\\uD83D\\uDE00suffix", ""},
+        {"😀suffix", ""}
+    };
+    for (size_t i = 0; i < sizeof(boundaries) / sizeof(boundaries[0]); i++) {
+        bambu_state_t state = {0};
+        char payload[192];
+        char expected[sizeof(state.job)];
+        int length = snprintf(payload, sizeof(payload), "{\"print\":{\"subtask_name\":\"%s%s\"}}",
+                              prefix_60, boundaries[i].tail);
+        assert(length > 0 && length < (int)sizeof(payload));
+        snprintf(expected, sizeof(expected), "%s%s", prefix_60, boundaries[i].expected_tail);
+        app_telemetry_merge(&state, payload, length, 1000);
+        if (strcmp(state.job, expected)) {
+            fprintf(stderr, "UTF-8 boundary %zu: got [%s], expected [%s]\n", i, state.job, expected);
+            failures++;
+        }
+    }
+    if (!failures) puts("PASS: job names across UTF-8, Unicode escapes and mixed encodings");
+    return failures != 0;
+}
+
 int main(int argc, char **argv)
 {
     app_mqtt_request_now(0);
     assert(sent == 0);
     if (argc != 2) return 1;
+    if (!strcmp(argv[1], "job-names")) return exercise_job_names();
     if (!strcmp(argv[1], "start-failure")) return exercise_failed_start();
     int count = atoi(argv[1]);
     if (count < 1 || count > BAMBU_MACHINE_MAX || exercise(count)) return 1;

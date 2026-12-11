@@ -2,6 +2,11 @@
 
 All notable changes to this project are documented here.
 
+## v2.0.8 — 2026-12-12 (PrintPet Spirit)
+
+- 扩充简繁体字库，改善中文打印机昵称和任务名的缺字显示。
+- 修复 JSON Unicode 转义任务名丢字，支持普通 UTF-8、转义及中英混合任务名。
+
 ## v2.0.3 — 2026-11-26 (PrintPet Spirit)
 
 - 修复重新配网时验证码发不出去的问题。配网期间暂时停下后台打印监控，完成后恢复。

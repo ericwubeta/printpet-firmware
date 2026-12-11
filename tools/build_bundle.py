@@ -18,7 +18,7 @@ def main():
             raise RuntimeError('Wrong selected ESP-IDF5.5 stock ESP32-C3 bootloader')
     items=[('bootloader',stock),('partitions',a.build/'partition_table/partition-table.bin'),('application',a.build/'passport_printer.bin')]
     if product=='Spirit':
-        resource_version='2.0.1' if version in {'2.0.2', '2.0.3', '2.0.6', '2.0.7'} else version
+        resource_version='2.0.1' if version in {'2.0.2', '2.0.3', '2.0.6', '2.0.7', '2.0.8'} else version
         items.append(('resources',root/f'resources/spirit-resources-{resource_version}.bin'))
     parts=[]
     for role,src in items:
@@ -28,7 +28,7 @@ def main():
     for src in (root/'tools/installer').glob('*'):
         if src.is_file():shutil.copy2(src,dest/src.name)
     shutil.copy2(root/'docs/INSTALL.md',dest/'INSTALL.md')
-    for name in ('LICENSE', 'LICENSING.md', 'LICENSES/MIT.txt'):
+    for name in ('LICENSE', 'LICENSING.md', 'LICENSES/MIT.txt', 'LICENSES/NotoSansCJK-OFL.txt'):
         target = dest / name
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(root / name, target)

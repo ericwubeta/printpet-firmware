@@ -1,0 +1,11 @@
+{
+  "format": "printpet-selected-build-v1",
+  "version": "2.0.8",
+  "target": "esp32c3",
+  "flashBytes": 8388608,
+  "applicationSha256": "2369b5cf1f8badea520376fab149cb64558bc728b5cce6435673971ac292df5b",
+  "applicationBytes": 4161552,
+  "resourcesSha256": "b07a354f3fd0edcfe90c21381c00f5d341ddc831aaf08a604c74d8d5a801fd5d",
+  "partitionTableSha256": "24c0c3087457f81be878fd30144e806df84c4047e3b0dde894bbe2caf55c5492",
+  "sameRuntimeSourceAsPhysicallyTested": "2.0.7 Chinese font and escaped task name candidate"
+}
