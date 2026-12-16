@@ -2,10 +2,10 @@
 #pragma once
 
 #include "app_config.h"
+#include "bambu_ams_protocol.h"
 #include <stdbool.h>
 #include <stdint.h>
 
-#define BAMBU_AMS_MAX   4          // 最多同时挂载的 AMS 台数
 #define BAMBU_TRAY_MAX  4          // 每台 AMS 4 个料槽
 #define BAMBU_EXTERNAL_MAX 2       // 独立外挂料位，虚拟槽 254/255
 #define BAMBU_HMS_MAX   4          // 一次最多记录 4 个 HMS 错误码
@@ -40,6 +40,14 @@ typedef struct {
 } bambu_ams_t;
 
 typedef struct {
+    bool present;
+    int humidity;
+    int humidity_raw;
+    int temp;
+    bambu_tray_t tray;
+} bambu_ht_t;
+
+typedef struct {
     uint32_t code;             // HMS 完整错误码,如 0x03004000
 } bambu_hms_t;
 
@@ -62,7 +70,8 @@ typedef struct {
     int   printer_ip;        // net.info[0].ip 原始整数(小端拼接)
 
     bambu_ams_t ams[BAMBU_AMS_MAX];
-    int   ams_count;         // 已知的 AMS 槽位范围，不含外挂料筒
+    bambu_ht_t ht[BAMBU_HT_MAX];
+    int   ams_count;         // 在位 AMS/Pro 与 HT 总数，不含外挂料筒
     bool  ams_topology_known; // 已收到明确的 AMS 数组（包括空数组），不是普通状态增量
     bool  ams_active;        // 当前使用的槽位属于 AMS
     bambu_tray_t external_trays[BAMBU_EXTERNAL_MAX];

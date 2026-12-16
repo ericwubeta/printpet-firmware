@@ -2,6 +2,7 @@
 // 用 ES8311 播放简短短旋律(16kHz 16bit 单声道,正弦查表带淡入淡出)。
 // bsp_audio_write 会阻塞,故所有播放放在独立任务里,不占用按键/LVGL 任务。
 #include "app_notify.h"
+#include "app_settings.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -49,10 +50,9 @@ static const note_t S_FINISH[] = { { 523, 120 }, { 659, 120 }, { 784, 120 }, { 1
 static const note_t S_FAIL[]   = { { 523, 150 }, { 392, 150 }, { 330, 150 }, { 262, 260 }, { 0, 0 } };
 static const note_t S_PAUSE[]  = { { 659, 90 },  { 0, 60 },   { 659, 130 }, { 0, 0 } };
 
-static TaskHandle_t s_task;
-static volatile int s_req = -1;   // -1=空闲
-static volatile bool s_started;
-static atomic_bool s_stopping, s_busy;
+static _Atomic(TaskHandle_t) s_task;
+static atomic_int s_req = NOTIFY_NONE;
+static atomic_bool s_started, s_stopping, s_busy, s_key_pending, s_key_playing;
 
 static void play_notes(const note_t *seq)
 {
@@ -83,6 +83,28 @@ static void play_notes(const note_t *seq)
     free(buf);
 }
 
+static void play_key(void)
+{
+    enum { DURATION = SAMPLE_RATE * 45 / 1000, FADE = SAMPLE_RATE * 4 / 1000 };
+    int16_t samples[CHUNK];
+
+    for (unsigned start = 0; start < DURATION;) {
+        unsigned count = DURATION - start;
+        if (count > CHUNK) count = CHUNK;
+        for (unsigned i = 0; i < count; ++i) {
+            unsigned at = start + i;
+            unsigned envelope = at < DURATION - at ? at : DURATION - at;
+            if (envelope > FADE) envelope = FADE;
+            samples[i] = (int16_t)((int32_t)SIN_T[(at * 16) & 255] * (int)envelope / FADE);
+        }
+        if (bsp_audio_write(samples, count * sizeof(samples[0])) != ESP_OK) {
+            ESP_LOGW("app_notify", "Key tone PCM write failed");
+            break;
+        }
+        start += count;
+    }
+}
+
 static void notify_task(void *arg)
 {
     (void)arg;
@@ -92,17 +114,25 @@ static void notify_task(void *arg)
         atomic_store(&s_busy, true);
         if (atomic_load(&s_stopping)) { atomic_store(&s_busy, false); continue; }
 
-        int k = s_req;
-        s_req = -1;
-        if (k < NOTIFY_FINISH || k > NOTIFY_PAUSE) { atomic_store(&s_busy, false); continue; }
+        int k = atomic_exchange(&s_req, NOTIFY_NONE);
+        bool key = atomic_exchange(&s_key_pending, false) && k == NOTIFY_NONE;
+        unsigned key_volume = app_settings_key_volume();
+        if (key && (!app_settings_key_sound() || !key_volume)) key = false;
+        if (!key && (k < NOTIFY_FINISH || k > NOTIFY_PAUSE)) { atomic_store(&s_busy, false); continue; }
         if (bsp_audio_set_format(SAMPLE_RATE, 16, 1) != ESP_OK) { atomic_store(&s_busy, false); continue; }
-        bsp_audio_set_volume(80);
+        bsp_audio_set_volume(key ? (uint8_t)key_volume : 80);
+        if (key) {
+            atomic_store(&s_key_playing, true);
+            play_key();
+        }
         switch (k) {
         case NOTIFY_FINISH: play_notes(S_FINISH); break;
         case NOTIFY_FAIL:   play_notes(S_FAIL);   break;
         case NOTIFY_PAUSE:  play_notes(S_PAUSE);  break;
         }
-        vTaskDelay(pdMS_TO_TICKS(30));   // 等最后一段 DMA 送完,避免切断/爆音
+        if (key) bsp_audio_wait_playback();
+        else vTaskDelay(pdMS_TO_TICKS(30));
+        atomic_store(&s_key_playing, false);
         bsp_audio_close();              // 播完立即关 codec 与 I2S 时钟
         atomic_store(&s_busy, false);
     }
@@ -110,21 +140,33 @@ static void notify_task(void *arg)
 
 void app_notify_init(void)
 {
-    if (s_started) return;
-    s_started = true;
-    s_req = -1;
-    // 栈需容纳 bsp_audio_set_format 内部日志打印,过小会爆栈
-    xTaskCreate(notify_task, "app_notify", 8192, NULL, 3, &s_task);
+    if (atomic_exchange(&s_started, true)) return;
+    TaskHandle_t task = NULL;
+    // The codec driver and its startup logs need the existing worker stack.
+    if (xTaskCreate(notify_task, "app_notify", 8192, NULL, 3, &task) == pdPASS)
+        atomic_store(&s_task, task);
+    else
+        atomic_store(&s_started, false);
 }
 
 void app_notify_trigger(notify_kind_t kind)
 {
     if (atomic_load(&s_stopping)) return;
     app_notify_init();
-    if (kind >= NOTIFY_FINISH && kind <= NOTIFY_PAUSE) {
-        s_req = (int)kind;
-        xTaskNotifyGive(s_task);
+    TaskHandle_t task = atomic_load(&s_task);
+    if (task && kind >= NOTIFY_FINISH && kind <= NOTIFY_PAUSE) {
+        atomic_store(&s_req, kind);
+        xTaskNotifyGive(task);
     }
+}
+
+void app_notify_key(void)
+{
+    TaskHandle_t task = atomic_load(&s_task);
+    if (!task || !app_settings_key_sound() || !app_settings_key_volume() ||
+        atomic_load(&s_stopping) || atomic_load(&s_req) != NOTIFY_NONE ||
+        (atomic_load(&s_busy) && !atomic_load(&s_key_playing))) return;
+    if (!atomic_exchange(&s_key_pending, true)) xTaskNotifyGive(task);
 }
 
 void app_notify_stop(void)

@@ -1,4 +1,4 @@
-# PrintPet Core 1.6.5
+# PrintPet Core 1.6.6
 
 English | [简体中文](README.zh_CN.md)
 
@@ -6,6 +6,7 @@ Read-only Bambu printer monitoring on third-party FoloToy AI Passport hardware: 
 
 ## Choose the firmware you prefer
 
+- **[Core 1.6.6](docs/RELEASE_CORE_1.6.6.md)** Improves Chinese printer nicknames and job names with broader font coverage and correct decoding of JSON Unicode escapes.
 - [Core 1.6.5](https://github.com/ericwubeta/printpet-firmware/releases/tag/v1.6.5) restores the multi-printer overview and supports up to eight printers on the same account, with at most four per page. [Release notes](docs/RELEASE_CORE_1.6.5.md)
 - [Core 1.5.2](https://github.com/ericwubeta/printpet-firmware/releases/tag/v1.5.2): the retained compact 1.5.x monitor, without the 1.6.0 camera features.
 - [Spirit 2.0.6](https://github.com/ericwubeta/printpet-firmware/releases/tag/v2.0.6): monitoring with six spirits, state animations and short voice prompts.
@@ -37,7 +38,7 @@ python tools/build_bundle.py --build build --output dist
 
 New builds do not inherit this release's board results. Package metadata defaults to untested; `--device-tested` requires an explicit `--device-test-scope` for the exact image covered by recorded observations.
 
-Use the validated package for installation and recovery. The build, eight-printer host regressions, offline package verification and simulated installer passed. A same-feature build with a local version marker was exercised on a Passport with one real printer, retaining its settings. Concurrent monitoring of eight real printers, camera load and unexpected battery restarts remain open. [Test scope](docs/RELEASE_CORE_1.6.5.md)
+Use the validated package for installation and recovery. The build, eight-printer host regressions, offline package verification and simulated installer passed. Core 1.6.6 Chinese display passed host tests, and the exact application was verified on one device for startup, saved settings and key sounds. Concurrent monitoring of eight real printers, camera load and unexpected battery restarts remain open. [Test scope](docs/RELEASE_CORE_1.6.6.md)
 
 ## Third-party media
 

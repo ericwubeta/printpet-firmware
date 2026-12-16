@@ -52,10 +52,15 @@ class CameraReviewTests(unittest.TestCase):
         station = function(station_policy.read_text(encoding='utf-8'), 'app_wifi_station_config') if station_policy.exists() else ''
         main = (ROOT / "main/main.c").read_text(encoding="utf-8")
         reader = re.search(r"typedef struct \{.*?\} camera_reader_t;", sources["camera"], re.S).group()
-        mqtt = sources["mqtt"][sources["mqtt"].index("static void sanitize_job"):sources["mqtt"].index("static void reset_report")]
+        mqtt = sources["mqtt"][sources["mqtt"].index("static uint32_t parse_color"):sources["mqtt"].index("static void reset_report")]
         cloud_types = sources["provision"][sources["provision"].index("typedef struct {\n    char serial[sizeof"):
                                            sources["provision"].index("static void clear_discovery")]
+        audio_bsp = (ROOT / "components/bsp/src/bsp_audio.c").read_text(encoding="utf-8")
+        notification = (ROOT / "main/app_notify.c").read_text(encoding="utf-8")
+        dma_constants = re.search(r"^enum \{ DMA_DESCRIPTORS = [^;]+;", audio_bsp, re.M).group()
         for kind, replacements in {
+            "key_audio": {"DMA": dma_constants, "DRAIN": function(audio_bsp, "bsp_audio_wait_playback"),
+                          "NOTIFY": notification[notification.index("#define SAMPLE_RATE"):]},
             "power": {"ACTIVE_JOB": function(sources["mqtt"], "app_mqtt_has_active_job"),
                       "SEQUENCE": function(sources["mqtt"], "app_mqtt_print_transition_sequence"), "MQTT": mqtt,
                       "WAKE": function(main, "screen_wake"), "TICK": function(main, "screen_off_tick"),
@@ -146,6 +151,9 @@ class CameraReviewTests(unittest.TestCase):
     def run_case(self, kind, case):
         result = subprocess.run([str(self.executables[kind]), case], capture_output=True, encoding="utf-8", errors="replace", timeout=10)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_key_tones_drain_dma_and_respect_their_own_volume(self):
+        self.run_case("key_audio", "playback")
 
     def test_offline_poll_retains_verified_image(self):
         self.run_case("worker", "offline")
@@ -269,6 +277,9 @@ class CameraReviewTests(unittest.TestCase):
 
     def test_stateless_telemetry_and_reconnect_snapshot_do_not_repeat_event(self):
         self.run_case("power", "telemetry")
+
+    def test_configured_screen_timeout_and_always_on(self):
+        self.run_case("power", "configured-timeout")
 
     def test_only_button_activity_extends_the_idle_deadline(self):
         self.run_case("power", "lit-reset")

@@ -7,5 +7,7 @@
 #include "lvgl.h"
 
 extern const lv_font_t font_zh14;
+// Extended Chinese coverage for dynamic printer and job names.
+extern const lv_font_t font_zh14_names;
 extern const lv_font_t font_zh20;
 extern const lv_font_t font_game;

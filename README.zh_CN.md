@@ -1,4 +1,4 @@
-# PrintPet Core 1.6.5
+# PrintPet Core 1.6.6
 
 [English](README.md) | 简体中文
 
@@ -6,6 +6,7 @@
 
 ## 两条固件，按喜好选择
 
+- **[Core 1.6.6](docs/RELEASE_CORE_1.6.6.md)** 扩充打印机昵称和任务名的简繁体字库，修复 JSON Unicode 转义造成的中文任务名丢字。
 - **[Core 1.6.5](https://github.com/ericwubeta/printpet-firmware/releases/tag/v1.6.5)** 修复多机总览空白，同账号最多监控八台，每页最多四台。[更新说明](docs/RELEASE_CORE_1.6.5.md)
 - **[Core 1.5.2](https://github.com/ericwubeta/printpet-firmware/releases/tag/v1.5.2)**：保留的1.5.x简洁监控版，不含1.6.0新增相机功能。
 - **[Spirit 2.0.6](https://github.com/ericwubeta/printpet-firmware/releases/tag/v2.0.6)**：提供六位精灵、状态动作和短语音。
@@ -41,7 +42,7 @@ python tools/build_bundle.py --build build --output dist
 
 ## 验证范围
 
-通过固件构建、八台主机回归、离线包校验和模拟安装。带本地标记的同功能构建在一台 Passport 上验证了单台真实打印机连接和设置保留。八台真实打印机并发、相机与电池异常重启仍需分别实测。 [验证范围](docs/RELEASE_CORE_1.6.5.md)
+通过固件构建、八台主机回归、离线包校验和模拟安装。Core 1.6.6 的中文显示通过主机验证，正式应用已验证启动、配置保留和按键音。八台真实打印机并发、相机与电池异常重启仍需分别实测。 [验证范围](docs/RELEASE_CORE_1.6.6.md)
 
 ## 角色与声音
 

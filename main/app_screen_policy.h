@@ -3,7 +3,6 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define SCREEN_IDLE_TIMEOUT_US (30LL * 1000 * 1000)
 #define SCREEN_POWEROFF_TIMEOUT_US (10LL * 60 * 1000 * 1000)
 
 typedef struct {

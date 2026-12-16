@@ -47,6 +47,8 @@ void config_mark_provisioned(void);
 // Last printer view, stored separately from account/network configuration.
 // slot is the stable physical page type, not its changing navigation index.
 #define PRINTER_VIEW_EXTERNAL_SLOT 9
+#define PRINTER_VIEW_HT_FIRST_SLOT 10
+#define PRINTER_VIEW_MAX_SLOT 17
 typedef struct {
     uint8_t version;
     uint8_t slot;

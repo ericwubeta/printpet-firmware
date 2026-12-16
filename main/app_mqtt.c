@@ -119,6 +119,7 @@ static void state_reset_online_part(bambu_state_t *st)
     st->ams_topology_known = false;
     st->ams_active = false;
     memset(st->ams, 0, sizeof(st->ams));
+    memset(st->ht, 0, sizeof(st->ht));
     memset(st->external_trays, 0, sizeof(st->external_trays));
     st->external_reported = false;
     st->external_uses_virtual_slots = false;
@@ -126,26 +127,6 @@ static void state_reset_online_part(bambu_state_t *st)
     st->material_slot_now = 0;
     st->hms_count = 0;
     memset(st->hms, 0, sizeof(st->hms));
-}
-
-// 任务名保留 UTF-8(中文字体已嵌入):只剥掉控制字符,截断时保证
-// 不会从多字节汉字中间切断(否则产生非法 UTF-8 序列导致乱码)。
-static void sanitize_job(const char *in, char *out, int n)
-{
-    int w = 0;
-    while (*in && w < n - 1) {
-        unsigned char c = (unsigned char)*in;
-        if (c < 0x20) { in++; continue; }                 // 剥控制字符
-        int clen = 1;
-        if (c >= 0xE0) clen = 3;                          // 3 字节中文
-        else if (c >= 0xC0) clen = 2;                     // 2 字节
-        if (w + clen >= n) break;                         // 放不下整字则截断
-        for (int i = 0; i < clen && in[i]; i++) out[w++] = in[i];
-        in += clen;
-    }
-    out[w] = 0;
-    while (w > 0 && (unsigned char)out[w - 1] < 0x20) out[--w] = 0; // 尾随清理
-    if (w == 0) snprintf(out, n, "等待任务");
 }
 
 static uint32_t parse_color(const char *hex)
@@ -356,6 +337,126 @@ static bool jstr(const char *v, const char *ve, char *out, int n)
     return w > 0;
 }
 
+// Decode the job name directly into a bounded UTF-8 buffer. The telemetry
+// cursor still avoids allocating a JSON tree for the full printer report.
+static bool job_hex4(const char *p, const char *end, uint32_t *value)
+{
+    if (end - p < 4) return false;
+    uint32_t result = 0;
+    for (int i = 0; i < 4; i++) {
+        unsigned char c = (unsigned char)p[i];
+        if (c >= '0' && c <= '9') result = (result << 4) | (c - '0');
+        else if ((c | 0x20) >= 'a' && (c | 0x20) <= 'f')
+            result = (result << 4) | ((c | 0x20) - 'a' + 10);
+        else return false;
+    }
+    *value = result;
+    return true;
+}
+
+static bool job_escape(const char **cursor, const char *end, uint32_t *value)
+{
+    const char *p = *cursor + 1;
+    if (p == end) return false;
+    char escape = *p++;
+    switch (escape) {
+    case '"': case '\\': case '/':
+        *value = (unsigned char)escape;
+        break;
+    case 'b': case 'f': case 'n': case 'r': case 't':
+        *value = 0;              // Control characters are omitted from the label.
+        break;
+    case 'u':
+        if (!job_hex4(p, end, value)) return false;
+        p += 4;
+        if (*value >= 0xD800 && *value <= 0xDBFF) {
+            uint32_t low;
+            if (end - p < 6 || p[0] != '\\' || p[1] != 'u' ||
+                !job_hex4(p + 2, end, &low) || low < 0xDC00 || low > 0xDFFF) return false;
+            *value = 0x10000 + ((*value - 0xD800) << 10) + (low - 0xDC00);
+            p += 6;
+        } else if (*value >= 0xDC00 && *value <= 0xDFFF) {
+            return false;
+        }
+        break;
+    default:
+        return false;
+    }
+    *cursor = p;
+    return true;
+}
+
+static size_t job_encode_utf8(uint32_t value, char out[4])
+{
+    if (value < 0x80) {
+        out[0] = (char)value;
+        return 1;
+    }
+    static const unsigned char prefix[] = {0, 0, 0xC0, 0xE0, 0xF0};
+    size_t width = value < 0x800 ? 2 : value < 0x10000 ? 3 : 4;
+    for (size_t i = width - 1; i > 0; i--) {
+        out[i] = (char)(0x80 | (value & 0x3F));
+        value >>= 6;
+    }
+    out[0] = (char)(prefix[width] | value);
+    return width;
+}
+
+static size_t job_utf8_width(const char *p, const char *end)
+{
+    unsigned char first = (unsigned char)p[0];
+    if (first < 0x80) return 1;
+    if (first < 0xC2 || first > 0xF4) return 0;
+    size_t width = first < 0xE0 ? 2 : first < 0xF0 ? 3 : 4;
+    if ((size_t)(end - p) < width) return 0;
+    unsigned char second = (unsigned char)p[1];
+    // Reject overlong sequences, UTF-8 surrogates and values past U+10FFFF.
+    if ((first == 0xE0 && second < 0xA0) || (first == 0xED && second >= 0xA0) ||
+        (first == 0xF0 && second < 0x90) || (first == 0xF4 && second >= 0x90)) return 0;
+    for (size_t i = 1; i < width; i++) {
+        if (((unsigned char)p[i] & 0xC0) != 0x80) return 0;
+    }
+    return width;
+}
+
+static bool decode_job_name(const char *v, const char *ve, char *out, size_t capacity)
+{
+    if (ve - v < 2 || v[0] != '"' || ve[-1] != '"') return false;
+    const char *end = ve - 1;
+    const char *p = v + 1;
+    size_t used = 0;
+    bool truncated = false;
+    while (p < end) {
+        char encoded[4];
+        const char *bytes = p;
+        size_t width;
+        if (*p == '\\') {
+            uint32_t value;
+            if (!job_escape(&p, end, &value)) return false;
+            if (value < 0x20) continue;
+            width = job_encode_utf8(value, encoded);
+            bytes = encoded;
+        } else {
+            if ((unsigned char)*p < 0x20) {
+                p++;
+                continue;
+            }
+            width = job_utf8_width(p, end);
+            if (!width) return false;
+            p += width;
+        }
+        // Once a whole character won't fit, keep only the prefix. Validate the
+        // remaining input before replacing a previously known task name.
+        if (width >= capacity - used) truncated = true;
+        if (!truncated) {
+            memcpy(out + used, bytes, width);
+            used += width;
+        }
+    }
+    out[used] = '\0';
+    return true;
+}
+
 // 提取 int 字段:路径存在才更新(增量报文缺字段时保留旧值)
 #define JUPDATE_INT(pr, plen, path, dst) do { \
         const char *_e = NULL; \
@@ -494,6 +595,191 @@ static void merge_external_spools(bambu_state_t *st, const char *pr, int len)
     }
 }
 
+static bool material_mask(const char *value, const char *end, uint32_t *mask)
+{
+    if (!value || value >= end) return false;
+    unsigned base = 10;
+    if (*value == '"' && end[-1] == '"') {
+        base = 16;
+        ++value;
+        --end;
+        if (end - value >= 2 && value[0] == '0' && (value[1] == 'x' || value[1] == 'X')) value += 2;
+    }
+    if (value == end) return false;
+    uint32_t number = 0;
+    for (; value < end; ++value) {
+        unsigned digit;
+        if (*value >= '0' && *value <= '9') digit = (unsigned)(*value - '0');
+        else if (base == 16 && (*value | 32) >= 'a' && (*value | 32) <= 'f')
+            digit = (unsigned)((*value | 32) - 'a') + 10;
+        else return false;
+        if (number > (UINT32_MAX - digit) / base) return false;
+        number = number * base + digit;
+    }
+    *mask = number;
+    return true;
+}
+
+static void merge_ams_tray(bambu_tray_t *slot, const char *tray, int len)
+{
+    const char *end = NULL;
+    const char *v = jpath(tray, len, "tray_type", &end);
+    if (v && *v == '"') {
+        char type[sizeof(slot->tray_type)] = "";
+        jstr(v, end, type, sizeof(type));
+        strlcpy(slot->tray_type, type, sizeof(slot->tray_type));
+    }
+    v = jpath(tray, len, "tray_color", &end);
+    if (v) {
+        char color[10] = "";
+        jstr(v, end, color, sizeof(color));
+        size_t n = strlen(color);
+        bool valid = (n == 6 || n == 8) && strspn(color, "0123456789abcdefABCDEF") == n;
+        slot->tray_color = valid ? parse_color(color) : 0;
+        slot->color_valid = valid && (n == 8 ? (color[6] != '0' || color[7] != '0') : slot->tray_color != 0);
+    }
+    v = jpath(tray, len, "remain", &end);
+    if (v) slot->tray_pct = jmaterial_number(v, end, 100, -1);
+    v = jpath(tray, len, "tray_weight", &end);
+    if (v) slot->tray_weight = jmaterial_number(v, end, INT32_MAX, 0);
+    v = jpath(tray, len, "tray_id_name", &end);
+    if (v && *v == '"') {
+        char name[32] = "";
+        jstr(v, end, name, sizeof(name));
+        copy_utf8(name, slot->tray_name, sizeof(slot->tray_name));
+    }
+    slot->tray_remain = slot->tray_pct > 0 && slot->tray_weight > 0
+        ? (int)(((int64_t)slot->tray_weight * slot->tray_pct + 50) / 100) : 0;
+    slot->is_used = slot->tray_type[0] || slot->color_valid || slot->tray_name[0] ||
+                    slot->tray_weight > 0 || slot->tray_pct > 0;
+}
+
+static bool merge_ams_unit(const char *unit, int len, int *humidity, int *humidity_raw,
+                           int *temp, bambu_tray_t *trays, int count)
+{
+    const char *end;
+    const char *v = jpath(unit, len, "humidity", &end);
+    if (v) *humidity = jint(v, end, -1);
+    v = jpath(unit, len, "humidity_raw", &end);
+    if (v) *humidity_raw = jint(v, end, 0);
+    v = jpath(unit, len, "temp", &end);
+    if (v) *temp = jint(v, end, 0);
+    for (int i = 0; i < count; i++) {
+        char path[16];
+        snprintf(path, sizeof(path), "tray[%d]", i);
+        const char *tray = jpath(unit, len, path, &end);
+        if (!tray || *tray != '{') break;
+        int tray_len = (int)(end - tray);
+        v = jpath(tray, tray_len, "id", &end);
+        int id = v ? jmaterial_number(v, end, 255, -1) : i;
+        if (id >= 0 && id < count) merge_ams_tray(&trays[id], tray, tray_len);
+    }
+    for (int i = 0; i < count; i++) if (trays[i].is_used) return true;
+    return *humidity > 0 || *humidity_raw > 0 || *temp > 0;
+}
+
+static void apply_ams_presence(bambu_state_t *st, uint32_t bits)
+{
+    for (int i = 0; i < BAMBU_AMS_MAX; i++) {
+        bambu_ams_t *unit = &st->ams[i];
+        bool present = bambu_ams_present(bits, i);
+        if (!present || !unit->present) {
+            memset(unit, 0, sizeof(*unit));
+            unit->humidity = -1;
+            for (int j = 0; j < BAMBU_TRAY_MAX; j++) unit->tray[j].tray_pct = -1;
+        }
+        unit->present = present;
+    }
+    for (int i = 0; i < BAMBU_HT_MAX; i++) {
+        bambu_ht_t *unit = &st->ht[i];
+        bool present = bambu_ams_present(bits, BAMBU_HT_FIRST_ID + i);
+        if (!present || !unit->present) {
+            memset(unit, 0, sizeof(*unit));
+            unit->humidity = -1;
+            unit->tray.tray_pct = -1;
+        }
+        unit->present = present;
+    }
+}
+
+static void merge_ams_array(bambu_state_t *st, const char *array, const char *end,
+                            bool has_mask, uint32_t bits)
+{
+    const char *unit = jskip_ws(array + 1, end);
+    // An empty legacy array clears membership; a valid mask takes precedence.
+    if (!has_mask && *unit == ']') apply_ams_presence(st, 0);
+    else if (!has_mask && *unit == '{') {
+        const char *first_end = jskip_value(unit, end);
+        const char *id_end;
+        if (!jpath(unit, (int)(first_end - unit), "id", &id_end))
+            memset(st->ams, 0, sizeof(st->ams));
+    }
+    for (int i = 0; unit < end && *unit != ']'; i++) {
+        const char *next = jskip_value(unit, end);
+        if (next <= unit) break;
+        if (*unit == '{') {
+            int len = (int)(next - unit);
+            const char *value_end;
+            const char *value = jpath(unit, len, "id", &value_end);
+            int id = value ? jmaterial_number(value, value_end, 255, -1) : i;
+            if (!has_mask || bambu_ams_present(bits, id)) {
+                int ht_index = bambu_ht_index(id);
+                if (ht_index >= 0) {
+                    bambu_ht_t *a = &st->ht[ht_index];
+                    if (!a->present) a->tray.tray_pct = -1;
+                    bool tray_reported = jpath(unit, len, "tray[0]", &value_end) != NULL;
+                    bool data_present = merge_ams_unit(unit, len, &a->humidity, &a->humidity_raw,
+                                                       &a->temp, &a->tray, 1);
+                    a->present |= data_present || tray_reported;
+                } else if (id >= 0 && id < BAMBU_AMS_MAX) {
+                    bambu_ams_t *a = &st->ams[id];
+                    if (!value && !has_mask) memset(a, 0, sizeof(*a));
+                    if (!a->present) for (int j = 0; j < BAMBU_TRAY_MAX; j++) a->tray[j].tray_pct = -1;
+                    a->present |= merge_ams_unit(unit, len, &a->humidity, &a->humidity_raw,
+                                                 &a->temp, a->tray, BAMBU_TRAY_MAX);
+                }
+            }
+        }
+        unit = jskip_ws(next, end);
+        if (unit >= end || *unit != ',') break;
+        unit = jskip_ws(unit + 1, end);
+    }
+}
+
+static void merge_ams_units(bambu_state_t *st, const char *report, int len)
+{
+    const char *end = NULL;
+    const char *value = jpath(report, len, "ams.ams_exist_bits", &end);
+    uint32_t bits = 0;
+    bool has_mask = material_mask(value, end, &bits);
+    if (has_mask) {
+        st->ams_topology_known = true;
+        apply_ams_presence(st, bits);
+    }
+    const char *array = jpath(report, len, "ams.ams", &end);
+    if (!jarray(array, end)) array = jpath(report, len, "ams", &end);
+    if (jarray(array, end)) {
+        st->ams_topology_known = true;
+        merge_ams_array(st, array, end, has_mask, bits);
+    }
+    value = jpath(report, len, "ams.tray_exist_bits", &end);
+    uint32_t trays;
+    if (material_mask(value, end, &trays)) {
+        for (int i = 0; i < BAMBU_AMS_MAX; i++) {
+            for (int j = 0; j < BAMBU_TRAY_MAX; j++) {
+                if (!(trays & (1u << (i * BAMBU_TRAY_MAX + j))))
+                    st->ams[i].tray[j] = (bambu_tray_t){.tray_pct = -1};
+            }
+        }
+        for (int i = 0; i < BAMBU_HT_MAX; i++) {
+            if (!(trays & (1u << (16 + i)))) st->ht[i].tray = (bambu_tray_t){.tray_pct = -1};
+        }
+    }
+    st->ams_count = 0;
+    for (int i = 0; i < BAMBU_AMS_MAX; i++) st->ams_count += st->ams[i].present;
+    for (int i = 0; i < BAMBU_HT_MAX; i++) st->ams_count += st->ht[i].present;
+}
+
 static void update_material_activity(bambu_state_t *st, const char *pr, int len)
 {
     const char *end = NULL;
@@ -505,12 +791,17 @@ static void update_material_activity(bambu_state_t *st, const char *pr, int len)
     }
     int selected = st->material_slot_known ? st->material_slot_now : -1;
     st->ams_active = false;
-    for (int a = 0; a < st->ams_count; a++) {
+    for (int a = 0; a < BAMBU_AMS_MAX; a++) {
         for (int t = 0; t < BAMBU_TRAY_MAX; t++) {
             bool active = st->ams[a].present && selected == a * BAMBU_TRAY_MAX + t;
             st->ams[a].tray[t].active = active;
             if (active) st->ams_active = true;
         }
+    }
+
+    for (int i = 0; i < BAMBU_HT_MAX; i++) {
+        st->ht[i].tray.active = st->ht[i].present && bambu_ht_active(selected, i);
+        st->ams_active |= st->ht[i].tray.active;
     }
 
     // Plain 255 means no current tray. A packed virtual id explicitly selects a spool.
@@ -595,8 +886,11 @@ static void parse_report(int idx, const char *data, int len)
         v = jpath(pr, plen, "subtask_name", &ve);
         if (!v) v = jpath(pr, plen, "gcode_file", &ve);   // X2D 部分固件用 gcode_file
         if (v) {
-            char jb[64];
-            if (jstr(v, ve, jb, sizeof(jb))) sanitize_job(jb, st->job, sizeof(st->job));
+            char job[sizeof(st->job)];
+            // Keep the existing job when Core receives an empty update.
+            if (decode_job_name(v, ve, job, sizeof(job)) && job[0]) {
+                strlcpy(st->job, job, sizeof(st->job));
+            }
         }
 
         v = jpath(pr, plen, "net.info[0].ip", &ve);
@@ -606,92 +900,7 @@ static void parse_report(int idx, const char *data, int len)
         // 增量 push_status 报文没有 AMS 段;若无条件清零,AMS 页会在增量到达时
         // 闪没(全量 pushall 每 30 秒才来一次),故先探测再清。
         {
-            const char *ae0 = NULL;
-            const char *array = jpath(pr, plen, "ams.ams", &ae0);
-            bool has_ams = jarray(array, ae0);
-            if (!has_ams) {
-                array = jpath(pr, plen, "ams", &ae0);
-                has_ams = jarray(array, ae0);
-            }
-
-            if (has_ams) {
-            st->ams_topology_known = true;
-
-            memset(st->ams, 0, sizeof(st->ams));
-            st->ams_count = 0;
-
-            for (int i = 0; i < BAMBU_AMS_MAX; i++) {
-                char path[24];
-                snprintf(path, sizeof(path), "ams.ams[%d]", i);
-                const char *ae = NULL;
-                const char *au = jpath(pr, plen, path, &ae);
-                if (!au || au >= ae) {            // 兼容 print.ams 直接是数组的固件
-                    snprintf(path, sizeof(path), "ams[%d]", i);
-                    ae = NULL;
-                    au = jpath(pr, plen, path, &ae);
-                }
-                if (!au || au >= ae) break;
-                int alen = (int)(ae - au);
-
-                bambu_ams_t *a = &st->ams[i];
-                v = jpath(au, alen, "humidity", &ve);     if (v) a->humidity = jint(v, ve, -1);
-                v = jpath(au, alen, "humidity_raw", &ve); if (v) a->humidity_raw = jint(v, ve, 0);
-                v = jpath(au, alen, "temp", &ve);         if (v) a->temp = jint(v, ve, 0);
-
-                int used_slots = 0;
-                for (int t = 0; t < BAMBU_TRAY_MAX; t++) {
-                    char tp[16];
-                    snprintf(tp, sizeof(tp), "tray[%d]", t);
-                    const char *te = NULL;
-                    const char *tr = jpath(au, alen, tp, &te);
-                    if (!tr || tr >= te) break;
-                    int tlen = (int)(te - tr);
-
-                    bambu_tray_t *slot = &a->tray[t];
-                    char type[8], color[12], name[32];
-                    v = jpath(tr, tlen, "tray_type", &ve);
-                    if (v && jstr(v, ve, type, sizeof(type)))
-                        strlcpy(slot->tray_type, type, sizeof(slot->tray_type));
-                    v = jpath(tr, tlen, "tray_color", &ve);
-                    if (v && jstr(v, ve, color, sizeof(color))) {
-                        slot->tray_color = parse_color(color);
-                        // 8 位 RGBA(X2D/AMS2):alpha 非 00 才算有料色,否则
-                        // 纯黑料 "000000FF" 会被当成"无色"误判成空槽
-                        slot->color_valid = (strlen(color) >= 8)
-                            ? ((strtoul(color + 6, NULL, 16) & 0xFF) != 0)
-                            : (slot->tray_color != 0);
-                    }
-                    // remain = 剩余百分比(0~100),空槽为 -1;tray_weight = 整卷标称克数
-                    int pct = -1, weight = 0;
-                    v = jpath(tr, tlen, "remain", &ve);
-                    if (v) pct = jint(v, ve, -1);
-                    v = jpath(tr, tlen, "tray_weight", &ve);
-                    if (v) weight = jint(v, ve, 0);
-                    slot->tray_pct    = pct;
-                    slot->tray_weight = weight;
-                    // 真实余量(克)= 整卷克数 × 剩余百分比(四舍五入);
-                    // 空槽(pct<0)或克数未知 → 0 克
-                    slot->tray_remain = (pct > 0 && weight > 0)
-                                        ? (weight * pct + 50) / 100 : 0;
-                    // X2D/AMS2 无 tray_type,料名/槽名在 tray_id_name
-                    v = jpath(tr, tlen, "tray_id_name", &ve);
-                    if (v && jstr(v, ve, name, sizeof(name)))
-                        copy_utf8(name, slot->tray_name, sizeof(slot->tray_name));
-                    // 有料判定:看有无耗材信息(材质/颜色/料名/标称克数),**不能只看 remain**。
-                    // 手动耗材或无 RFID 料卷 remain=-1 但材质颜色都在,仍算有料,
-                    // 只是余量未知(UI 显示 "--"),不能当成空槽把材质信息丢掉。
-                    // 真·空槽是连 tray_type/tray_color/tray_id_name 都没有的那种。
-                    slot->is_used = slot->tray_type[0] != 0 || slot->color_valid ||
-                                    slot->tray_name[0] != 0 || weight > 0 || pct > 0;
-                    if (slot->is_used) used_slots++;
-                }
-                // 在位判定:有料槽数据或湿度/温度读数才计入(拓竹 ams.ams 数组常
-                // 固定 4 个元素,未接的 AMS 是空壳,不能算在位,否则 UI 显示 4 台)
-                a->present = (used_slots > 0) || (a->humidity > 0) || (a->temp > 0);
-                if (a->present) st->ams_count = i + 1;
-            }
-
-            }   // if (has_ams)
+            merge_ams_units(st, pr, plen);
             merge_external_spools(st, pr, plen);
             update_material_activity(st, pr, plen);
         }

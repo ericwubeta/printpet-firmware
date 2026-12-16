@@ -26,7 +26,8 @@
 #endif
 
 #define EXTERNAL_SLOT PRINTER_VIEW_EXTERNAL_SLOT
-#define PAGE_MAX (EXTERNAL_SLOT + 1)  // Persisted slots; slot 7 belonged to printer controls
+#define PAGE_MAX (PRINTER_VIEW_MAX_SLOT + 1)  // Includes saved HT pages and retired control slot 7.
+#define PAGE_DOT_COUNT 9
 #define CAMERA_SLOT 8
 #define CAMERA_VIEW_Y 92
 #define CAMERA_VIEW_H 135
@@ -84,7 +85,7 @@ static bool s_active;
 
 // 头部
 static lv_obj_t *s_time, *s_bat_pct, *s_bat_fill, *s_bat_charge, *s_cloud_dot;
-static lv_obj_t *s_dots[PAGE_MAX];
+static lv_obj_t *s_dots[PAGE_DOT_COUNT], *s_page_number;
 // 常驻状态条(有 HMS 时显示告警,否则显示云/WiFi 摘要)
 static lv_obj_t *s_bar, *s_bar_lbl;
 
@@ -320,8 +321,12 @@ static void header_build(void)
     s_cloud_dot = rect(s_scr, 54, 12, 6, 6, C_DIM);
     lv_obj_set_style_radius(s_cloud_dot, LV_RADIUS_CIRCLE, 0);
 
-    // 页点(居中,最多 8 个,按实际页数显示)
-    for (int i = 0; i < PAGE_MAX; i++) {
+    // Use a compact page number for printer setups with many AMS units.
+    s_page_number = label(s_scr, &lv_font_montserrat_14, C_DIM, LV_TEXT_ALIGN_CENTER);
+    lv_obj_set_pos(s_page_number, 92, 7);
+    lv_obj_set_width(s_page_number, 58);
+    lv_obj_add_flag(s_page_number, LV_OBJ_FLAG_HIDDEN);
+    for (int i = 0; i < PAGE_DOT_COUNT; i++) {
         s_dots[i] = rect(s_scr, 88 + i * 10, 13, 5, 5, C_LINE);
         lv_obj_set_style_radius(s_dots[i], LV_RADIUS_CIRCLE, 0);
     }
@@ -355,7 +360,7 @@ static void status_bar_build(void)
     s_bar = rect(s_scr, 0, BAR_Y, 240, BAR_H, C_PANEL);
     lv_obj_set_style_radius(s_bar, 0, 0);
     rect(s_scr, 0, BAR_Y + BAR_H, 240, 1, C_LINE);
-    s_bar_lbl = label(s_bar, &font_zh14, C_DIM, LV_TEXT_ALIGN_LEFT);
+    s_bar_lbl = label(s_bar, &font_zh14_names, C_DIM, LV_TEXT_ALIGN_LEFT);
     lv_label_set_text(s_bar_lbl, "等待数据");
     lv_label_set_long_mode(s_bar_lbl, LV_LABEL_LONG_DOT);
     lv_obj_set_width(s_bar_lbl, 226);
@@ -409,7 +414,7 @@ static void page_progress_build(lv_obj_t *p)
     lv_label_set_text(s_status, "空闲");
     lv_obj_align(s_status, LV_ALIGN_TOP_MID, 0, 0);
 
-    s_job = label(p, &font_zh14, C_DIM, LV_TEXT_ALIGN_CENTER);
+    s_job = label(p, &font_zh14_names, C_DIM, LV_TEXT_ALIGN_CENTER);
     lv_label_set_text(s_job, "等待任务");
     lv_obj_align(s_job, LV_ALIGN_TOP_MID, 0, 22);
     lv_label_set_long_mode(s_job, LV_LABEL_LONG_CLIP);
@@ -520,7 +525,7 @@ static void refresh_progress(const bambu_state_t *st)
 static void page_camera_build(lv_obj_t *p) {
     s_cam_layer = label(p, &font_zh14, C_CYAN, LV_TEXT_ALIGN_RIGHT);
     lv_obj_set_pos(s_cam_layer, 138, 22); lv_obj_set_width(s_cam_layer, 90);
-    s_cam_job = label(p, &font_zh14, C_TEXT, LV_TEXT_ALIGN_LEFT);
+    s_cam_job = label(p, &font_zh14_names, C_TEXT, LV_TEXT_ALIGN_LEFT);
     lv_obj_set_pos(s_cam_job, 12, 0); lv_obj_set_width(s_cam_job, 216);
     lv_label_set_long_mode(s_cam_job, LV_LABEL_LONG_DOT);
     lv_obj_t *viewport = rect(p, 0, CAMERA_VIEW_Y-PAGE_Y, 240, CAMERA_VIEW_H, C_PANEL2);
@@ -530,7 +535,7 @@ static void page_camera_build(lv_obj_t *p) {
     s_cam_age = label(p, &font_zh14, C_DIM, LV_TEXT_ALIGN_LEFT);
     lv_obj_set_pos(s_cam_age, 12, 178); lv_obj_set_width(s_cam_age, 144);
     lv_label_set_long_mode(s_cam_age, LV_LABEL_LONG_DOT);
-    s_cam_model = label(p, &font_zh14, C_DIM, LV_TEXT_ALIGN_RIGHT);
+    s_cam_model = label(p, &font_zh14_names, C_DIM, LV_TEXT_ALIGN_RIGHT);
     lv_obj_set_pos(s_cam_model, 158, 178); lv_obj_set_width(s_cam_model, 70);
     lv_label_set_long_mode(s_cam_model, LV_LABEL_LONG_DOT);
     s_cam_state = label(p, &font_zh14, C_GREEN, LV_TEXT_ALIGN_LEFT);
@@ -734,6 +739,9 @@ static void page_material_build(lv_obj_t *p, bool external)
 static void refresh_materials(const bambu_tray_t *trays, int count, bool external, const char *status)
 {
     const char *active_name = NULL;
+    if (!external) {
+        for (int i = count; i < BAMBU_TRAY_MAX; i++) lv_obj_add_flag(s_material_card[i], LV_OBJ_FLAG_HIDDEN);
+    }
     for (int i = 0; i < count; i++) {
         const bambu_tray_t *slot = &trays[i];
         bool used = slot->is_used;
@@ -783,6 +791,18 @@ static void refresh_ams(const bambu_state_t *st, int ams_idx, int total_ams)
         lv_label_set_text_fmt(s_material_title, "AMS %d · %d台 · 干燥%d",
                               ams_idx + 1, total_ams, a->humidity >= 0 ? a->humidity : 0);
     refresh_materials(a->tray, BAMBU_TRAY_MAX, false, "在用 --");
+}
+
+static void refresh_ht(const bambu_ht_t *unit, int index)
+{
+    if (unit->humidity_raw > 0 && unit->temp > 0)
+        lv_label_set_text_fmt(s_material_title, "AMS HT %c · 湿%d%% · %d°",
+                              'A' + index, unit->humidity_raw, unit->temp);
+    else if (unit->temp > 0)
+        lv_label_set_text_fmt(s_material_title, "AMS HT %c · %d°", 'A' + index, unit->temp);
+    else
+        lv_label_set_text_fmt(s_material_title, "AMS HT %c", 'A' + index);
+    refresh_materials(&unit->tray, 1, false, "在用 --");
 }
 
 // ------------------------------------------------------------ 设备页
@@ -952,8 +972,11 @@ static void refresh_header(const bambu_state_t *st)
     lv_obj_set_style_bg_color(s_cloud_dot, lv_color_hex(dc), 0);
     lv_obj_remove_flag(s_cloud_dot, LV_OBJ_FLAG_HIDDEN);
 
-    for (int i = 0; i < PAGE_MAX; i++) {
-        bool on = (i < s_pages_n);
+    bool many_pages = s_pages_n > PAGE_DOT_COUNT;
+    lv_obj_set_flag(s_page_number, LV_OBJ_FLAG_HIDDEN, !many_pages);
+    if (many_pages) lv_label_set_text_fmt(s_page_number, "%d/%d", s_cur + 1, s_pages_n);
+    for (int i = 0; i < PAGE_DOT_COUNT; i++) {
+        bool on = !many_pages && i < s_pages_n;
         if (i == s_cur) lv_obj_set_style_bg_color(s_dots[i], lv_color_hex(C_GREEN), 0);
         else            lv_obj_set_style_bg_color(s_dots[i], lv_color_hex(C_LINE), 0);
         if (on) lv_obj_remove_flag(s_dots[i], LV_OBJ_FLAG_HIDDEN);
@@ -977,37 +1000,40 @@ static void refresh_all(void)
 
     int previous_slot = s_slot[s_cur];
     int wanted_slot = s_restore_slot >= 0 ? s_restore_slot : previous_slot;
-    int ams_pages = st.ams_count;
-    if (ams_pages > BAMBU_AMS_MAX) ams_pages = BAMBU_AMS_MAX;
     bool external_loaded = false;
     for (int i = 0; i < BAMBU_EXTERNAL_MAX; i++) {
         if (st.external_trays[i].is_used) external_loaded = true;
     }
-    // 无 AMS 的打印机保留耗材入口，即使暂未拿到料筒信息。
-    bool show_external = external_loaded || (ams_pages == 0 && st.gcode_state[0]);
+    bool show_external = external_loaded || (st.ams_count == 0 && st.gcode_state[0]);
+    int waiting_standard_slot = -1, waiting_ht_slot = -1;
     if (s_restore_slot >= 0) {
-        if (wanted_slot >= 2 && wanted_slot <= 5 && !st.ams_topology_known &&
-            !(wanted_slot == 2 && ams_pages == 0 && external_loaded)) {
-            // G-code deltas can arrive before AMS topology. Keep the saved
-            // slot pending until an explicit (possibly empty) array arrives.
-            if (ams_pages < wanted_slot - 1) ams_pages = wanted_slot - 1;
+        if (wanted_slot >= 2 && wanted_slot < 2 + BAMBU_AMS_MAX && !st.ams_topology_known &&
+            !(wanted_slot == 2 && st.ams_count == 0 && external_loaded)) {
+            waiting_standard_slot = wanted_slot;
+        } else if (wanted_slot >= PRINTER_VIEW_HT_FIRST_SLOT && wanted_slot <= PRINTER_VIEW_MAX_SLOT &&
+                   !st.ams_topology_known) {
+            waiting_ht_slot = wanted_slot;
         } else if (wanted_slot != EXTERNAL_SLOT || st.external_reported || external_loaded) {
             s_restore_slot = -1;
         }
     }
-    // 旧版本把无 AMS 的外部料筒记为 AMS1，延续其保存的页面偏好。
-    if (wanted_slot == 2 && ams_pages == 0 && show_external) wanted_slot = EXTERNAL_SLOT;
-    // 相机始终排在导航第二项，实体槽位保持不变，供重启恢复。
-    {
-        int n = 0;
-        s_slot[n++] = 0;
-        s_slot[n++] = CAMERA_SLOT;
-        s_slot[n++] = 1;
-        for (int i = 0; i < ams_pages; i++) s_slot[n++] = 2 + i;
-        if (show_external) s_slot[n++] = EXTERNAL_SLOT;
-        s_slot[n++] = 6;                 // 设备页实体
-        s_pages_n = n;
+    // Older versions saved the external spool as AMS1 on printers without an AMS.
+    if (wanted_slot == 2 && st.ams_count == 0 && show_external) wanted_slot = EXTERNAL_SLOT;
+
+    int n = 0;
+    s_slot[n++] = 0;
+    s_slot[n++] = CAMERA_SLOT;
+    s_slot[n++] = 1;
+    for (int i = 0; i < BAMBU_AMS_MAX; i++) {
+        if (st.ams[i].present || 2 + i <= waiting_standard_slot) s_slot[n++] = 2 + i;
     }
+    for (int i = 0; i < BAMBU_HT_MAX; i++) {
+        if (st.ht[i].present || PRINTER_VIEW_HT_FIRST_SLOT + i == waiting_ht_slot)
+            s_slot[n++] = PRINTER_VIEW_HT_FIRST_SLOT + i;
+    }
+    if (show_external) s_slot[n++] = EXTERNAL_SLOT;
+    s_slot[n++] = 6;
+    s_pages_n = n;
     // Retain page identity when AMS reports add/remove navigation entries.
     s_cur = 0;
     for (int i = 0; i < s_pages_n; i++) {
@@ -1036,7 +1062,16 @@ static void refresh_all(void)
         break;
     }
     case CAMERA_SLOT: break;
-    default: refresh_ams(&st, s_slot[s_cur] - 2, ams_pages); break;
+    default: {
+        int slot = s_slot[s_cur];
+        if (slot >= PRINTER_VIEW_HT_FIRST_SLOT) {
+            int index = slot - PRINTER_VIEW_HT_FIRST_SLOT;
+            refresh_ht(&st.ht[index], index);
+        } else {
+            refresh_ams(&st, slot - 2, st.ams_count);
+        }
+        break;
+    }
     }
 }
 
@@ -1065,7 +1100,8 @@ static void ov_build(void)
 {
     // The status of each printer belongs to its card while the overview is visible.
     lv_obj_add_flag(s_cloud_dot, LV_OBJ_FLAG_HIDDEN);
-    for (int i = 0; i < PAGE_MAX; i++) lv_obj_add_flag(s_dots[i], LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(s_page_number, LV_OBJ_FLAG_HIDDEN);
+    for (int i = 0; i < PAGE_DOT_COUNT; i++) lv_obj_add_flag(s_dots[i], LV_OBJ_FLAG_HIDDEN);
     lv_obj_set_style_bg_color(s_bar, lv_color_hex(C_PANEL), 0);
     lv_obj_set_style_text_color(s_bar_lbl, lv_color_hex(C_DIM), 0);
 
@@ -1093,7 +1129,7 @@ static void ov_build(void)
         // 状态点 + 名称
         s_ov_dot[i] = rect(s_ov_card[i], 12, 10, 8, 8, C_DIM);
         lv_obj_set_style_radius(s_ov_dot[i], 4, 0);
-        s_ov_name[i] = label(s_ov_card[i], &font_zh14, C_TEXT, LV_TEXT_ALIGN_LEFT);
+        s_ov_name[i] = label(s_ov_card[i], &font_zh14_names, C_TEXT, LV_TEXT_ALIGN_LEFT);
         lv_obj_set_pos(s_ov_name[i], 26, 3);
         lv_obj_set_width(s_ov_name[i], 120);
         lv_label_set_long_mode(s_ov_name[i], LV_LABEL_LONG_DOT);
@@ -1241,7 +1277,9 @@ static void apply_page_vis(int show)
         app_camera_start(s_midx, 0, CAMERA_VIEW_Y, 240, CAMERA_VIEW_H);
     } else if (show == 0) page_progress_build(page);
     else if (show == 1) page_temp_build(page);
-    else if (show >= 2 && show <= 5) page_material_build(page, false);
+    else if ((show >= 2 && show < 2 + BAMBU_AMS_MAX) ||
+             (show >= PRINTER_VIEW_HT_FIRST_SLOT && show <= PRINTER_VIEW_MAX_SLOT))
+        page_material_build(page, false);
     else if (show == EXTERNAL_SLOT) page_material_build(page, true);
     else if (show == 6) page_device_build(page);
     lv_obj_remove_flag(page, LV_OBJ_FLAG_HIDDEN);

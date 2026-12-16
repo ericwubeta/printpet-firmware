@@ -1,5 +1,6 @@
 // Actual Core LVGL page construction and queued button navigation, dummy telemetry.
 #include "lvgl.h"
+#include "font_zh.h"
 #include "app_printer.h"
 #include "app_camera.h"
 #include "app_identity.h"
@@ -10,6 +11,8 @@
 #include "app_notify.h"
 #include "app_reset_diag.h"
 #include "app_reset_menu.h"
+#include "app_settings.h"
+#include "nvs.h"
 #include "app_wifi.h"
 #include <assert.h>
 #include <stdint.h>
@@ -37,6 +40,53 @@ static app_update_manual_result_t manual_result;
 static bool time_ready;
 static int battery_soc = 75;
 static const char *reset_report;
+static bool chinese_names;
+
+static uint16_t saved_settings[2];
+static bool settings_written, volume_written;
+static uint8_t saved_key_volume;
+static unsigned key_previews;
+static unsigned settings_commits;
+
+esp_err_t nvs_open(const char *name, nvs_open_mode_t mode, nvs_handle_t *handle)
+{
+    assert(!strcmp(name, "core_settings"));
+    *handle = 1;
+    return ESP_OK;
+}
+
+esp_err_t nvs_get_blob(nvs_handle_t handle, const char *key, void *out, size_t *size)
+{
+    if (!strcmp(key, "key_volume")) {
+        if (!volume_written) return ESP_FAIL;
+        assert(*size == sizeof(saved_key_volume));
+        memcpy(out, &saved_key_volume, *size);
+        return ESP_OK;
+    }
+    assert(!strcmp(key, "basic_v1"));
+    if (!settings_written) return ESP_FAIL;
+    assert(*size == sizeof(saved_settings));
+    memcpy(out, saved_settings, *size);
+    return ESP_OK;
+}
+
+esp_err_t nvs_set_blob(nvs_handle_t handle, const char *key, const void *value, size_t size)
+{
+    if (!strcmp(key, "key_volume")) {
+        assert(size == sizeof(saved_key_volume));
+        memcpy(&saved_key_volume, value, size);
+        volume_written = true;
+        return ESP_OK;
+    }
+    assert(!strcmp(key, "basic_v1") && size == sizeof(saved_settings));
+    memcpy(saved_settings, value, size);
+    settings_written = true;
+    return ESP_OK;
+}
+
+esp_err_t nvs_commit(nvs_handle_t handle) { settings_commits++; return ESP_OK; }
+void nvs_close(nvs_handle_t handle) {}
+const char *esp_err_to_name(esp_err_t error) { (void)error; return "host fixture"; }
 
 void app_reset_diag_format(char *out, size_t capacity)
 { snprintf(out, capacity, "%s", reset_report); }
@@ -56,12 +106,15 @@ const char *app_mqtt_name(int index)
 {
     static const char *names[] = {"Fixture1", "Fixture2", "Fixture3", "Fixture4",
                                   "Fixture5", "Fixture6", "Fixture7", "Fixture8"};
-    assert(index >= 0 && index < machine_count); return names[index];
+    assert(index >= 0 && index < machine_count);
+    if (chinese_names && index < 2) return index == 0 ? "艏艉試機" : "龍貓機";
+    return names[index];
 }
 int app_mqtt_uptime_sec(void) { return 3600; }
 void app_mqtt_request_now(int index)
 { assert(index >= 0 && index < machine_count); refresh_requests++; }
 void app_notify_init(void) {}
+void app_notify_key(void) { if (app_settings_key_sound() && app_settings_key_volume()) key_previews++; }
 void app_notify_trigger(notify_kind_t kind)
 { assert(kind >= NOTIFY_FINISH && kind <= NOTIFY_PAUSE); }
 bool app_wifi_connected(void) { return true; }
@@ -548,6 +601,136 @@ static void exercise_overview(int count)
     battery_soc = 75;
 }
 
+static int exercise_chinese_labels(void)
+{
+    static const char job[] = "X2D_艉部護欄.gcode";
+    machine_count = 2;
+    chinese_names = true;
+    set_fixture(0, true);
+    strcpy(states[0].job, job);
+    app_printer_enter();
+    advance(100);
+    lv_obj_t *overview_name = find_visible_label(lv_screen_active(), "艏艉試機 #ST-1");
+    assert(overview_name && find_visible_label(lv_screen_active(), "龍貓機 #ST-2"));
+    const lv_font_t *name_font = lv_obj_get_style_text_font(overview_name, 0);
+    capture("core-chinese-nicknames");
+
+    press(BSP_BTN_OK, BSP_BTN_CLICK);
+    lv_obj_t *job_label = find_visible_label(lv_screen_active(), job);
+    assert(job_label);
+    const lv_font_t *job_font = lv_obj_get_style_text_font(job_label, 0);
+    capture("core-chinese-job");
+    app_printer_exit();
+
+    machine_count = 1;
+    restore_view = true;
+    saved_view = (printer_view_config_t){.version = 1, .slot = 8, .serial = "CORE-HOST-1"};
+    app_printer_enter();
+    advance(100);
+    lv_obj_t *camera_job = find_visible_label(lv_screen_active(), job);
+    lv_obj_t *camera_name = find_visible_label(lv_screen_active(), "艏艉試機");
+    assert(camera_active && camera_job && lv_obj_get_style_text_font(camera_job, 0) == job_font);
+    assert(camera_name && lv_obj_get_style_text_font(camera_name, 0) == name_font);
+    capture("core-chinese-camera");
+    app_printer_exit();
+
+    assert(name_font == &font_zh14_names && job_font == &font_zh14_names);
+    const uint32_t chars[] = {0x824F, 0x8249, 0x8A66, 0x6A5F, 0x9F8D, 0x8C93, 0x8B77, 0x6B04};
+    unsigned failures = 0;
+    for (unsigned i = 0; i < sizeof(chars) / sizeof(*chars); i++) {
+        lv_font_glyph_dsc_t glyph;
+        bool exists = lv_font_get_glyph_dsc(job_font, &glyph, chars[i], 0) && !glyph.is_placeholder;
+        printf("Core nickname/job glyph U+%04X: %s\n", (unsigned)chars[i], exists ? "present" : "missing");
+        failures += !exists;
+    }
+    return failures != 0;
+}
+
+static void exercise_settings(void)
+{
+    // Previous firmware knows only the original two-word settings.
+    saved_settings[0] = 1;
+    saved_settings[1] = 30;
+    settings_written = true;
+    app_settings_init();
+    assert(app_settings_key_sound() && app_settings_screen_seconds() == 30);
+    assert(app_settings_key_volume() == 60 && !volume_written);
+    app_settings_enter();
+    advance(80);
+    assert(find_visible_label(lv_screen_active(), "按键音"));
+    assert(find_visible_label(lv_screen_active(), "按键音量"));
+    assert(find_visible_label(lv_screen_active(), "亮屏时间"));
+    assert(find_visible_label(lv_screen_active(), "30 秒"));
+    app_settings_key(BSP_BTN_OK, BSP_BTN_CLICK);
+    assert(!app_settings_key_sound() && key_previews == 0);
+    app_settings_key(BSP_BTN_OK, BSP_BTN_CLICK);
+    assert(app_settings_key_sound() && key_previews == 1);
+    app_settings_key(BSP_BTN_DOWN, BSP_BTN_CLICK);
+    app_settings_key(BSP_BTN_OK, BSP_BTN_CLICK);
+    assert(app_settings_key_volume() == 70 && key_previews == 2);
+    app_settings_key(BSP_BTN_DOWN, BSP_BTN_CLICK);
+    app_settings_key(BSP_BTN_OK, BSP_BTN_CLICK);
+    assert(app_settings_screen_seconds() == 60 && settings_commits == 0);
+    advance(400);
+    assert(settings_commits == 1 && find_visible_label(lv_screen_active(), "60 秒") &&
+           find_visible_label(lv_screen_active(), "70%"));
+    capture("core-basic-settings");
+    app_settings_exit();
+    app_settings_init();
+    assert(app_settings_key_sound() && app_settings_screen_seconds() == 60);
+    assert(app_settings_key_volume() == 70 && saved_key_volume == 70);
+    puts("PASS: legacy preferences, key tone and volume preview, timeout, and deferred NVS persistence");
+}
+
+static void exercise_ht_pages(void)
+{
+    machine_count = 1;
+    restore_view = false;
+    set_fixture(1, true);
+    bambu_state_t *st = &states[0];
+    st->ams_topology_known = true;
+    st->ams_count = 3;
+    st->ht[0].present = st->ht[1].present = true;
+    st->ht[0].temp = 40;
+    st->ht[1].temp = 42;
+    st->ht[1].tray.tray_pct = -1;
+    strcpy(st->ht[0].tray.tray_type, "PETG");
+    st->ht[0].tray.is_used = true;
+    app_printer_enter();
+    advance(100);
+    for (int i = 0; i < 4; i++) press(BSP_BTN_DOWN, BSP_BTN_CLICK);
+    assert(find_visible_label(lv_screen_active(), "AMS HT A · 40°"));
+    assert(find_visible_label(lv_screen_active(), "PETG"));
+    capture("core-ams-ht-a");
+    press(BSP_BTN_DOWN, BSP_BTN_CLICK);
+    assert(find_visible_label(lv_screen_active(), "AMS HT B · 42°"));
+    assert(find_visible_label(lv_screen_active(), "空槽"));
+    assert(!find_visible_label(lv_screen_active(), "PETG"));
+    capture("core-ams-ht-b-empty");
+    app_printer_exit();
+    assert(saved_view.slot == PRINTER_VIEW_HT_FIRST_SLOT + 1);
+    restore_view = true;
+    app_printer_enter();
+    advance(100);
+    assert(find_visible_label(lv_screen_active(), "AMS HT B · 42°"));
+    app_printer_exit();
+
+    restore_view = false;
+    set_fixture(BAMBU_AMS_MAX, true);
+    for (int i = 0; i < BAMBU_HT_MAX; i++) st->ht[i].present = true;
+    st->ams_count = BAMBU_AMS_MAX + BAMBU_HT_MAX;
+    app_printer_enter();
+    advance(100);
+    assert(find_visible_label(lv_screen_active(), "1/16"));
+    press(BSP_BTN_UP, BSP_BTN_CLICK);
+    assert(find_visible_label(lv_screen_active(), "16/16"));
+    press(BSP_BTN_UP, BSP_BTN_CLICK);
+    assert(find_visible_label(lv_screen_active(), "AMS HT H"));
+    capture("core-ams-ht-h");
+    app_printer_exit();
+    puts("PASS: separate HT pages, empty connected HT, saved HT navigation and full 12-unit paging");
+}
+
 int main(void)
 {
 #ifdef _MSC_VER
@@ -589,5 +772,9 @@ int main(void)
     printf("PASS: 2-8 printers, four reusable cards per page, live telemetry, detail/return and saved overview; "
            "%u refreshes; %u rendered captures; no control objects\n",
            refresh_requests, captured_frames);
+    int chinese = exercise_chinese_labels();
+    if (chinese) return chinese;
+    exercise_ht_pages();
+    exercise_settings();
     return 0;
 }

@@ -10,6 +10,8 @@
 #define BSP_BTN_MV_RELEASED_MIN 1900
 static int64_t now_us = 1000000;
 static int64_t s_last_screen_activity_us;
+static unsigned idle_timeout_seconds;
+static unsigned app_settings_screen_seconds(void) { return idle_timeout_seconds; }
 static int64_t esp_timer_get_time(void) { return now_us; }
 static bool s_screen_off, s_key_wake_pending, s_swallow_key, s_swallow_released, usb_connected;
 static bool printer_suspended, lvgl_suspended;
@@ -68,6 +70,7 @@ static void assert_lit(void) {
 }
 static void reset(void) {
     now_us = 1000000;
+    idle_timeout_seconds = 30;
     s_last_screen_activity_us = now_us;
     screen_poweroff_reset(&poweroff);
     atomic_store(&s_print_transition_sequence, 0);
@@ -90,7 +93,15 @@ int main(int argc, char **argv) {
     assert(argc == 2);
     const char *scenario = argv[1];
     reset();
-    if (!strcmp(scenario, "boot-key")) {
+    if (!strcmp(scenario, "configured-timeout")) {
+        idle_timeout_seconds = 60;
+        tick(31); assert_lit();
+        tick(60); assert_lit();
+        tick(61); assert_dark();
+        reset();
+        idle_timeout_seconds = 0;
+        tick(3600); assert_lit();
+    } else if (!strcmp(scenario, "boot-key")) {
         boot_key_gesture(true,3300); assert(!screen_off_on_key(BSP_BTN_PRESS));
         boot_key_gesture(true,3300); assert(screen_off_on_key(BSP_BTN_CLICK));
         assert(!screen_off_on_key(BSP_BTN_PRESS));

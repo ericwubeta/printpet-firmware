@@ -378,6 +378,67 @@ static void exercise_update_idle(void)
     assert(!app_mqtt_confirmed_idle());
 }
 
+static int exercise_chinese_jobs(void)
+{
+    const struct { const char *value, *expected; } cases[] = {
+        {"\"subtask_name\":\"01花盆(10CM)绒毛V02\"", "01花盆(10CM)绒毛V02"},
+        {"\"subtask_name\":\"\\u9f8d\\u8c93\\u6536\\u7d0d\\u76d2.3mf\"", "龍貓收納盒.3mf"},
+        {"\"subtask_name\":\"X2D_艉部\\u8B77\\u6B04.gcode\"", "X2D_艉部護欄.gcode"},
+        {"\"gcode_file\":\"\\u8230\\u824f.gcode\"", "舰艏.gcode"},
+        {"\"subtask_name\":\"A\\uD83D\\uDE00打印\"", "A😀打印"},
+        {"\"subtask_name\":\"012345678901234567890123456789012345678901234567890123456789A\\u76d2\"",
+         "012345678901234567890123456789012345678901234567890123456789A"},
+    };
+    unsigned failures = 0;
+    for (unsigned i = 0; i < sizeof(cases) / sizeof(*cases); i++) {
+        char payload[192];
+        snprintf(payload, sizeof(payload), "{\"print\":{\"gcode_state\":\"RUNNING\",%s}}", cases[i].value);
+        bambu_state_t state = report(0, payload);
+        printf("%s -> [%s] expected [%s]\n", cases[i].value, state.job, cases[i].expected);
+        failures += strcmp(state.job, cases[i].expected) != 0;
+    }
+    report(0, "{\"print\":{\"subtask_name\":\"原任务\"}}");
+    bambu_state_t state = report(0, "{\"print\":{\"subtask_name\":\"坏\\u12XY文件\"}}");
+    printf("Invalid escape -> [%s] expected [原任务]\n", state.job);
+    failures += strcmp(state.job, "原任务") != 0;
+    state = report(0, "{\"print\":{\"subtask_name\":\"\"}}");
+    failures += strcmp(state.job, "原任务") != 0;
+    return failures != 0;
+}
+
+static int exercise_x2d_dual_ht(void)
+{
+    exercise(2);
+    bambu_state_t st = report(0, "{\"print\":{\"ams\":{\"ams_exist_bits\":\"31\",\"tray_now\":\"129\","
+        "\"ams\":[{\"id\":\"0\",\"humidity\":\"3\",\"tray\":[{\"id\":\"0\",\"tray_type\":\"PLA\"}]},"
+        "{\"id\":\"128\",\"temp\":40,\"tray\":[{\"id\":\"0\",\"tray_type\":\"PETG\"}]},"
+        "{\"id\":\"129\",\"tray\":[{\"id\":\"0\"}]}]}}}");
+    if (st.ams_count != 3 || !st.ams_active || !st.ams[0].present ||
+        !st.ht[0].present || !st.ht[1].present || st.ht[1].tray.is_used ||
+        st.ht[0].tray.active || !st.ht[1].tray.active) {
+        fprintf(stderr, "Expected one AMS, two HTs and active HT-B, got %d units and active=%d.\n",
+                st.ams_count, st.ams_active);
+        return 1;
+    }
+    st = report(0, "{\"print\":{\"ams\":{\"ams\":[{\"id\":\"129\",\"temp\":42,"
+                   "\"tray\":[{\"id\":0,\"tray_type\":\"ABS\",\"remain\":57}]}]}}}");
+    assert(st.ams_count == 3 && st.ams[0].present && st.ht[0].temp == 40 && st.ht[1].temp == 42);
+    assert(!strcmp(st.ht[0].tray.tray_type, "PETG") && !strcmp(st.ht[1].tray.tray_type, "ABS"));
+    assert(st.ht[1].tray.tray_pct == 57 && st.ht[1].tray.active && !st.external_trays[0].active);
+    st = report(0, "{\"print\":{\"ams\":{\"tray_now\":\"32768\",\"tray_exist_bits\":\"10001\"}}}");
+    assert(st.ht[0].tray.active && !st.ht[1].tray.active && !st.ht[1].tray.is_used && st.ht[1].present);
+    st = report(0, "{\"print\":{\"ams\":{\"ams_exist_bits\":\"11\"}}}");
+    assert(st.ams_count == 2 && st.ams[0].present && st.ht[0].present && !st.ht[1].present);
+    st = report(0, "{\"print\":{\"ams\":{\"ams_exist_bits\":\"xyz\"}}}");
+    assert(st.ams_count == 2);
+    st = report(0, "{\"print\":{\"ams\":{\"ams_exist_bits\":4095}}}");
+    assert(st.ams_count == 12 && st.ht[7].present && st.ams[3].present);
+    st = report(0, "{\"print\":{\"ams\":{\"ams\":[]}}}");
+    assert(st.ams_count == 0 && !st.ht[0].present && !st.ht[7].present);
+    puts("PASS: X2D mixed AMS, empty HT presence, incremental/reordered reports, active HT, detach and all 12 slots");
+    return 0;
+}
+
 int main(void)
 {
     app_mqtt_request_now(0);
@@ -388,5 +449,6 @@ int main(void)
     exercise_sparse_roster();
     exercise_external_spools();
     exercise_update_idle();
-    return 0;
+    if (exercise_x2d_dual_ht()) return 1;
+    return exercise_chinese_jobs();
 }

@@ -24,7 +24,7 @@ def main():
     for src in (root/'tools/installer').glob('*'):
         if src.is_file():shutil.copy2(src,dest/src.name)
     shutil.copy2(root/'docs/INSTALL.md',dest/'INSTALL.md')
-    for name in ('LICENSE', 'LICENSING.md', 'LICENSES/MIT.txt'):
+    for name in ('LICENSE', 'LICENSING.md', 'LICENSES/MIT.txt', 'LICENSES/NotoSansCJK-OFL.txt'):
         target = dest/name
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(root/name, target)

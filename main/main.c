@@ -22,6 +22,8 @@
 #include "app_mqtt.h"
 #include "app_camera.h"
 #include "app_screen_policy.h"
+#include "app_settings.h"
+#include "app_notify.h"
 #include "app_update.h"
 #include "app_update_menu.h"
 #include "app_poweroff.h"
@@ -39,7 +41,7 @@
 
 static const char *TAG = "main";
 
-// 空闲熄屏:30s 无按键 → 背光 0 并暂停 LVGL;任意键点亮,并吞掉唤醒它的那一次按键。
+// Idle timeout defaults to 30 seconds. A wake gesture only lights the screen.
 // ESP_TIMER_TASK serializes the screen timer and the BSP button callbacks.
 static int64_t s_last_screen_activity_us;
 static bool    s_key_wake_pending;
@@ -133,7 +135,9 @@ static void screen_off_tick(void *arg)
         return;
     }
     app_update_poll();
-    if (s_screen_off || esp_timer_get_time() - s_last_screen_activity_us < SCREEN_IDLE_TIMEOUT_US) return;
+    unsigned seconds = app_settings_screen_seconds();
+    if (s_screen_off || !seconds ||
+        esp_timer_get_time() - s_last_screen_activity_us < (int64_t)seconds * 1000000) return;
     if (!bsp_lvgl_lock(200)) return;
     app_printer_set_suspended(true);
     bsp_display_backlight(0);
@@ -148,7 +152,7 @@ static void screen_off_tick(void *arg)
     app_update_set_idle_window(s_active == 0);
     app_poweroff_poll(true, false);
     bsp_lvgl_unlock();
-    ESP_LOGI(TAG, "空闲 30s,熄屏");
+    ESP_LOGI(TAG, "空闲 %us,熄屏", seconds);
 }
 
 static void screen_off_init(void)
@@ -202,7 +206,7 @@ static bool screen_off_on_key(bsp_btn_ev_t ev)
     return false;
 }
 
-enum { UPDATE_MENU_INDEX = 3, RESET_MENU_INDEX = 4 };
+enum { UPDATE_MENU_INDEX = 3, RESET_MENU_INDEX = 4, SETTINGS_MENU_INDEX = 5 };
 
 static const demo_entry_t DEMOS[] = {
     { "打印机", app_printer_enter,   app_printer_exit,   app_printer_key },
@@ -210,6 +214,7 @@ static const demo_entry_t DEMOS[] = {
     { "切网",   app_wifi_menu_enter, app_wifi_menu_exit, app_wifi_menu_key },
     [UPDATE_MENU_INDEX] = { "检查更新", app_update_menu_enter, app_update_menu_exit, app_update_menu_key },
     [RESET_MENU_INDEX] = { "重启测试", app_reset_menu_enter, app_reset_menu_exit, NULL },
+    [SETTINGS_MENU_INDEX] = { "基础设置", app_settings_enter, app_settings_exit, app_settings_key },
 };
 #define DEMO_COUNT (sizeof(DEMOS) / sizeof(DEMOS[0]))
 
@@ -241,8 +246,8 @@ static void menu_build(void) {
     s_menu_scr = ui_pixel_screen_create(APP_PRODUCT_NAME);
 
     for (size_t i = 0; i < DEMO_COUNT; i++) {
-        int y = 50 + (int)i * 46;
-        s_cards[i] = ui_pixel_panel_create(s_menu_scr, 63, y, 114, 38, UI_PAPER);
+        int y = 48 + (int)i * 40;
+        s_cards[i] = ui_pixel_panel_create(s_menu_scr, 63, y, 114, 31, UI_PAPER);
         s_rows[i] = lv_label_create(s_cards[i]);
         lv_obj_set_style_text_font(s_rows[i], &font_zh14, 0);
         lv_obj_set_style_text_align(s_rows[i], LV_TEXT_ALIGN_CENTER, 0);
@@ -263,7 +268,10 @@ static void enter_menu(void) {
 // 按键回调运行在 button 组件的任务里,操作 LVGL 必须加锁。
 static void on_key(bsp_btn_t btn, bsp_btn_ev_t ev, void *user) {
     (void)user;
-    if (screen_off_on_key(ev)) return;
+    bool wake_only = screen_off_on_key(ev);
+    if (ev == BSP_BTN_PRESS && !app_poweroff_committed() &&
+        (wake_only || s_active != SETTINGS_MENU_INDEX || btn != BSP_BTN_OK)) app_notify_key();
+    if (wake_only) return;
     if (!bsp_lvgl_lock(500)) return;
 
     if (s_active >= 0) {
@@ -350,6 +358,10 @@ void app_main(void) {
     }
     pm_init();
     bsp_display_backlight(100);
+    s_needs_provisioning = app_provision_needed(); // Initializes NVS before loading basic settings.
+    app_settings_init();
+    bsp_audio_init();
+    if (app_settings_key_sound()) app_notify_init();
     screen_off_init();
 
     s_swallow_key = true;
@@ -359,10 +371,9 @@ void app_main(void) {
     s_ok[2] = true;                                        // 切网页:依赖已保存 WiFi 列表
     s_ok[UPDATE_MENU_INDEX] = true;
     s_ok[RESET_MENU_INDEX] = true;
-    bsp_audio_init();                                       // 提示音(完成/失败/HMS)
+    s_ok[SETTINGS_MENU_INDEX] = true;
     bsp_battery_init();                                     // 状态栏电量
 
-    s_needs_provisioning = app_provision_needed();
     app_reset_diag_init();
     // Read the gauge once at boot. Screen and key callbacks only use the cached sample.
     app_reset_diag_note(APP_RESET_DIAG_BOOT_READY, bsp_battery_usb_connected(),

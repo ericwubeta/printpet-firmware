@@ -1,6 +1,7 @@
 #include "camera_review_common.h"
+#include "app_mqtt.h"
 #define EXTERNAL_SLOT 9
-#define PAGE_MAX (EXTERNAL_SLOT + 1)
+#define PAGE_MAX (PRINTER_VIEW_MAX_SLOT + 1)
 #define CAMERA_SLOT 8
 #define CAMERA_VIEW_Y 92
 #define CAMERA_VIEW_H 135

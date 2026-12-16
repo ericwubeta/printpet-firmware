@@ -1,6 +1,6 @@
-# PrintPet Core 1.6.5 完整安装／恢复包
+# PrintPet Core 1.6.6 完整安装／恢复包
 
-本版修复多机总览并支持同账号选择最多八台、每页四台。安装包沿用原厂身份区保护布局。[更新说明](RELEASE_CORE_1.6.5.md)
+本版扩充简繁体字库并修复中文任务名转义丢字。主菜单的「基础设置」提供按键音、按键音量与亮屏时间选项。多台 AMS HT 可独立显示。安装包沿用原厂身份区保护布局。[更新说明](RELEASE_CORE_1.6.6.md)
 
 适用：FoloToy AI Passport，ESP32-C3、8MiB Flash、无PSRAM。它是社区固件，不是厂商官方固件。
 
@@ -41,12 +41,12 @@
 
 ## 验证边界
 
-1.6.5 的完整 ZIP 通过离线校验以及模拟安装和升级。实机测试使用带本地标识的同功能构建。测试范围见[发布说明](RELEASE_CORE_1.6.5.md)，校验值见[本版 Release](https://github.com/ericwubeta/printpet-firmware/releases/tag/v1.6.5)。
+1.6.6 的完整 ZIP 通过离线校验以及模拟安装和升级。中文昵称和任务名通过主机验证，最终应用已刷入一台设备并验证保留配置、重新联网及按键音。测试范围见[更新说明](RELEASE_CORE_1.6.6.md)，包内文件的校验值见 [SHA256SUMS.txt](SHA256SUMS.txt)。
 
 ## 产品区别
 
-Core 1.6.5 提供分页监控和可选相机预览，Spirit 2.0.6 提供六位精灵、状态动作和语音。两者均为只读监控。根据设备上现有的分区和引导选择安装方式。
+Core 1.6.6 提供分页监控和可选相机预览，Spirit 2.0.6 提供六位精灵、状态动作和语音。两者均为只读监控。根据设备上现有的分区和引导选择安装方式。
 
 Spirit 2.0.1沿用此前本地2.2.0六角色功能重新编号，并非退回早期同号实验代码。芙宁娜/胡桃为《原神》/米哈游非官方同人形象；相关声音为AI克隆合成、非商用，原作中文演绎为钱琛/陶典，不暗示官方或演员背书。
 
-对应源码见 [v1.6.5](https://github.com/ericwubeta/printpet-firmware/tree/v1.6.5)。包内附 `LICENSE`、`LICENSING.md`、`LICENSES/MIT.txt`。
+对应源码见 [Core v1.6.6](https://github.com/ericwubeta/printpet-firmware/tree/v1.6.6)。包内附 `LICENSE`、`LICENSING.md`、`LICENSES/MIT.txt` 和 `LICENSES/NotoSansCJK-OFL.txt`。

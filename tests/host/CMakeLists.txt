@@ -34,7 +34,7 @@ add_test(NAME update_policy COMMAND test_update_policy)
 add_executable(test_update_runtime test_update_runtime.c "${CORE_ROOT}/main/app_update.c"
     "${CORE_ROOT}/main/app_update_policy.c" "${CJSON_DIR}/cJSON.c")
 target_include_directories(test_update_runtime PRIVATE stubs "${CORE_ROOT}/main" "${CJSON_DIR}")
-target_compile_definitions(test_update_runtime PRIVATE FW_VERSION="1.6.5")
+target_compile_definitions(test_update_runtime PRIVATE FW_VERSION="1.6.6")
 if(MSVC)
     target_compile_options(test_update_runtime PRIVATE /utf-8 /UNDEBUG)
 else()
@@ -64,13 +64,14 @@ if(PRINTPET_UI_TESTS)
     add_subdirectory("${LVGL_DIR}" lvgl)
     add_executable(test_ui_readonly test_ui_readonly.c "${CORE_ROOT}/main/app_printer.c"
         "${CORE_ROOT}/main/app_update_menu.c" "${CORE_ROOT}/main/app_update_policy.c" "${CORE_ROOT}/main/ui_pixel.c"
-        "${CORE_ROOT}/main/app_reset_menu.c"
+        "${CORE_ROOT}/main/app_reset_menu.c" "${CORE_ROOT}/main/app_settings.c"
         "${CJSON_DIR}/cJSON.c"
-        "${CORE_ROOT}/main/camera_rate.c" "${CORE_ROOT}/main/hms_codes.c" "${CORE_ROOT}/main/font_zh14.c" "${CORE_ROOT}/main/font_zh20.c")
+        "${CORE_ROOT}/main/camera_rate.c" "${CORE_ROOT}/main/hms_codes.c" "${CORE_ROOT}/main/font_zh14.c" "${CORE_ROOT}/assets/fonts/v207-chinese/font_zh14_names.c"
+        "${CORE_ROOT}/assets/fonts/v207-chinese/font_zh14_names_extended.c" "${CORE_ROOT}/main/font_zh20.c")
     target_include_directories(test_ui_readonly PRIVATE stubs "${CORE_ROOT}/main" "${CORE_ROOT}/components/bsp/include" "${CJSON_DIR}")
-    target_compile_definitions(test_ui_readonly PRIVATE FW_VERSION="1.6.5" CONFIG_CAMERA_STALE_MS=5000)
+    target_compile_definitions(test_ui_readonly PRIVATE FW_VERSION="1.6.6" CONFIG_CAMERA_STALE_MS=5000)
     if(MSVC)
-        target_compile_options(test_ui_readonly PRIVATE /utf-8 /UNDEBUG "/FI${CMAKE_CURRENT_LIST_DIR}/stubs/compat.h")
+        target_compile_options(test_ui_readonly PRIVATE /utf-8 /UNDEBUG /experimental:c11atomics "/FI${CMAKE_CURRENT_LIST_DIR}/stubs/compat.h")
         target_compile_definitions(test_ui_readonly PRIVATE _CRT_SECURE_NO_WARNINGS)
     else()
         target_compile_options(test_ui_readonly PRIVATE -UNDEBUG -include "${CMAKE_CURRENT_LIST_DIR}/stubs/compat.h")

@@ -8,6 +8,7 @@ idf_component_register(
          "app_notify.c"
          "app_notify_transition.c"
          "app_screen_policy.c"
+         "app_settings.c"
          "app_update.c"
          "app_update_menu.c"
          "app_update_policy.c"
@@ -26,6 +27,8 @@ idf_component_register(
          "hms_codes.c"
          "logo_bambu.c"
          "font_zh14.c"
+         "../assets/fonts/v207-chinese/font_zh14_names.c"
+         "../assets/fonts/v207-chinese/font_zh14_names_extended.c"
          "font_zh20.c"
     INCLUDE_DIRS "."
     REQUIRES bsp esp_wifi nvs_flash esp_event esp_netif esp_timer esp_pm esp_driver_usb_serial_jtag esp_http_server esp_http_client mqtt json mbedtls esp-tls

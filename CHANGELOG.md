@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented here.
 
+## v1.6.6 — 2026-12-14 (PrintPet Core)
+
+- 扩充简繁体字库，改善打印机昵称和任务名的缺字显示。
+- 修复 JSON Unicode 转义中文任务名丢字，包含中英混合名称和相机页任务名。
+
+[更新说明](docs/RELEASE_CORE_1.6.6.md)
+
 ## v1.6.5 — 2026-12-05 (PrintPet Core)
 
 - Restore the multi-printer overview and page through up to eight printers with at most four cards per page.
