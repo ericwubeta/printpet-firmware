@@ -42,7 +42,7 @@ static esp_err_t i2s_full_duplex_init(void) {
         .intr_priority = 0,
     };
     esp_err_t e = i2s_new_channel(&chan, &s_tx, &s_rx);
-    if (e != ESP_OK) { ESP_LOGE(TAG, "i2s_new_channel 失败: %s", esp_err_to_name(e)); return e; }
+    if (e != ESP_OK) { ESP_LOGE(TAG, "i2s_new_channel failed: %s", esp_err_to_name(e)); return e; }
 
     // 这里的采样率只用于建通道;实际速率由 esp_codec_dev_open() 按需重配。
     i2s_std_config_t std = {
@@ -71,10 +71,10 @@ static esp_err_t i2s_full_duplex_init(void) {
         },
     };
     if ((e = i2s_channel_init_std_mode(s_tx, &std)) != ESP_OK) {
-        ESP_LOGE(TAG, "i2s tx 初始化失败: %s", esp_err_to_name(e)); return e;
+        ESP_LOGE(TAG, "I2S TX init failed: %s", esp_err_to_name(e)); return e;
     }
     if ((e = i2s_channel_init_std_mode(s_rx, &std)) != ESP_OK) {
-        ESP_LOGE(TAG, "i2s rx 初始化失败: %s", esp_err_to_name(e)); return e;
+        ESP_LOGE(TAG, "I2S RX init failed: %s", esp_err_to_name(e)); return e;
     }
     // 注意:这里【不】enable 通道。MCLK/BCLK 一旦 enable 就会持续输出,是空闲功耗来源。
     // 需要合法 disable 的时机由 bsp_audio_set_format() 在 open 前补 enable。
@@ -93,8 +93,8 @@ esp_err_t bsp_audio_init(void) {
         .bus_handle = bsp_i2c_bus(),
     });
     if (!ctrl) {
-        ESP_LOGE(TAG, "ES8311 控制口创建失败 —— 用 bsp_i2c_scan() 确认 0x%02X 是否应答;"
-                      "检查 SDA=GPIO%d / SCL=GPIO%d 接线与 codec 供电",
+        ESP_LOGE(TAG, "Codec control setup failed. Scan for I2C address 0x%02X."
+                      "Check SDA GPIO%d, SCL GPIO%d and codec power.",
                  BSP_I2C_ES8311_ADDR, BSP_I2C_SDA, BSP_I2C_SCL);
         return ESP_FAIL;
     }
@@ -104,7 +104,7 @@ esp_err_t bsp_audio_init(void) {
     const audio_codec_data_if_t *data = audio_codec_new_i2s_data(&(audio_codec_i2s_cfg_t){
         .port = BSP_I2S_PORT, .tx_handle = s_tx, .rx_handle = s_rx,
     });
-    if (!data) { ESP_LOGE(TAG, "I2S 数据口创建失败"); return ESP_FAIL; }
+    if (!data) { ESP_LOGE(TAG, "Could not create I2S data interface"); return ESP_FAIL; }
 
     const audio_codec_if_t *codec = es8311_codec_new(&(es8311_codec_cfg_t){
         .ctrl_if     = ctrl,
@@ -119,22 +119,22 @@ esp_err_t bsp_audio_init(void) {
         //   ADCL+DACR 参考模式,单声道读到的那一路是 DAC 参考 → 【录音恒为 0】。
         .no_dac_ref  = true,
     });
-    if (!codec) { ESP_LOGE(TAG, "es8311_codec_new 失败"); return ESP_FAIL; }
+    if (!codec) { ESP_LOGE(TAG, "Could not create ES8311 codec"); return ESP_FAIL; }
 
     s_dev = esp_codec_dev_new(&(esp_codec_dev_cfg_t){
         .dev_type = ESP_CODEC_DEV_TYPE_IN_OUT,
         .codec_if = codec,
         .data_if  = data,
     });
-    if (!s_dev) { ESP_LOGE(TAG, "esp_codec_dev_new 失败"); return ESP_FAIL; }
+    if (!s_dev) { ESP_LOGE(TAG, "esp_codec_dev_new failed"); return ESP_FAIL; }
 
 #if CONFIG_PM_ENABLE
     if (esp_pm_lock_create(ESP_PM_NO_LIGHT_SLEEP, 0, "bsp_audio", &s_pm_lock) != ESP_OK) {
-        ESP_LOGW(TAG, "音频 PM 锁创建失败,播放可能与 light sleep 冲突");
+        ESP_LOGW(TAG, "Audio power lock failed. Light sleep may interrupt playback.");
     }
 #endif
 
-    ESP_LOGI(TAG, "ES8311 就绪");
+    ESP_LOGI(TAG, "ES8311 ready");
     return ESP_OK;
 }
 
@@ -161,7 +161,7 @@ esp_err_t bsp_audio_set_format(uint32_t hz, uint8_t bits, uint8_t ch) {
         .mclk_multiple = 0,          // 0 → 驱动按默认 256xfs 取 MCLK
     };
     int r = esp_codec_dev_open(s_dev, &fs);
-    if (r != 0) { ESP_LOGE(TAG, "esp_codec_dev_open 失败: %d", r); return ESP_FAIL; }
+    if (r != 0) { ESP_LOGE(TAG, "esp_codec_dev_open failed: %d", r); return ESP_FAIL; }
 
     // ⚠ open 之后【不要】手动覆写 ES8311 的时钟分频寄存器(REG01~06):
     //   驱动已按采样率与 MCLK 精确算好,覆写会导致 ADC/DAC 时序错乱、录音回放全是杂音。
@@ -172,7 +172,7 @@ esp_err_t bsp_audio_set_format(uint32_t hz, uint8_t bits, uint8_t ch) {
 #if CONFIG_PM_ENABLE
     if (s_pm_lock) esp_pm_lock_acquire(s_pm_lock);
 #endif
-    ESP_LOGI(TAG, "codec 打开 %luHz/%ubit/%uch", (unsigned long)hz, bits, ch);
+    ESP_LOGI(TAG, "Codec open: %lu Hz / %u bit / %u ch", (unsigned long)hz, bits, ch);
     return ESP_OK;
 }
 
@@ -196,7 +196,7 @@ esp_err_t bsp_audio_close(void) {
 #endif
     s_opened = false;
     s_hz = 0; s_bits = 0; s_ch = 0;
-    ESP_LOGI(TAG, "codec 关闭,进入空闲省电");
+    ESP_LOGI(TAG, "Codec closed for idle power saving");
     return ESP_OK;
 }
 

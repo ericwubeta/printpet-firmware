@@ -38,32 +38,32 @@ _Static_assert(SPIRIT_SKIN_COUNT <= SKIN_MASK + 1, "Voice request must fit the s
 // (assets/images/print-spirit/v210-voice-v01/manifest.json). The bubble only
 // displays this text; it does not synthesize or add audio.
 static const char *const s_voice_text[4][5] = {
-    {"我盯着呢，你先忙呀。", "嗯？怎么停住啦？帮我看看。", "完成啦，快来看呀！",
-     "这次没完成，先看看哪里不对。", "明确缺料啦，帮我补充耗材呀。"},
-    {"我在这里看着进度。", "暂停原因还不清楚，一起看看吧。", "打印完成了，可以验收啦。",
-     "这次没有完成，我们先检查原因。", "打印机报告缺料，请补充耗材。"},
-    {"状态已核对，继续观察。", "检测到暂停，请检查原因。", "打印完成，请验收。",
-     "任务未完成，请检查告警。", "收到缺料报告，请补充耗材。"},
-    {"我盯着呢，你忙你的。", "嗯？停住了，过来看看？", "完成了，去收下战果吧。",
-     "没完成，先把原因找出来。", "缺料了，过来补点耗材吧。"},
+    {"I'll keep watch.", "It's paused. Take a look?", "Done! Come see.",
+     "It stopped early. Let's check.", "Out of filament. Add some?"},
+    {"I'm watching the progress.", "Paused. Let's check why.", "It's ready to pick up.",
+     "The print stopped. Check why.", "Out of filament. Load a spool."},
+    {"Everything looks good.", "Paused. Check the printer.", "Print complete. Check your part.",
+     "Print incomplete. Check alerts.", "Load filament to continue."},
+    {"I've got it covered.", "Hmm, it's paused.", "Done. Go claim your prize.",
+     "Stopped. Check the cause.", "Time for more filament."},
 };
 
 // Scene-specific detail-page lines (v218-page-voice-v03), indexed by
 // [role][page][variant] with page 0=温度 1=耗材 2=设备. Variant 1 is an
 // alternate wording used on a later entry so repeats do not feel identical.
 static const char *const s_page_text[4][3][2] = {
-    {{"温度我盯着呀。", "温度记下了。"},
-     {"耗材我记着呀。", "耗材记下了。"},
-     {"连接我看着呀。", "信号盯住了。"}},
-    {{"温度我看着呢。", "温度留意着。"},
-     {"耗材我看着呢。", "耗材留意着。"},
-     {"连接我看着呢。", "连接留意着。"}},
-    {{"温度已核对。", "温度已确认。"},
-     {"耗材已核对。", "耗材已确认。"},
-     {"连接已核对。", "连接已确认。"}},
-    {{"温度我盯着。", "温度看过了。"},
-     {"耗材我盯着。", "耗材看过了。"},
-     {"连接我盯着。", "网络看过了。"}},
+    {{"Watching the temps.", "Temps noted."},
+     {"Watching the spool.", "Filament noted."},
+     {"Watching the signal.", "Signal noted."}},
+    {{"I'm watching the temps.", "Keeping an eye on temps."},
+     {"I'm watching the spool.", "Keeping an eye on filament."},
+     {"I'm watching the connection.", "Keeping an eye on the signal."}},
+    {{"Temps checked.", "Temps verified."},
+     {"Filament checked.", "Filament verified."},
+     {"Connection checked.", "Connection verified."}},
+    {{"Got the temps.", "Temps look good."},
+     {"Got the filament.", "Filament checked."},
+     {"Got the signal.", "Signal checked."}},
 };
 
 static unsigned priority(unsigned request)

@@ -108,10 +108,10 @@ spirit_skin_id_t app_spirit_skin_current(void)
 const char *app_spirit_skin_name(spirit_skin_id_t id)
 {
     static const char *const names[SPIRIT_SKIN_COUNT] = {
-        "大肥鱼", "Claude Code", "Codex 白", "Codex 黑", "芙宁娜", "胡桃"
+        "Da Fei Yu", "Claude Code", "Codex White", "Codex Black", "Furina", "Hu Tao"
     };
-    if (id == SPIRIT_SKIN_FURINA && !spirit_external_ready()) return "芙宁娜(资源未就绪)";
-    if (id == SPIRIT_SKIN_HUTAO && !spirit_external_ready()) return "胡桃(资源未就绪)";
+    if (id == SPIRIT_SKIN_FURINA && !spirit_external_ready()) return "Furina";
+    if (id == SPIRIT_SKIN_HUTAO && !spirit_external_ready()) return "Hu Tao";
     return names[valid_skin(id) ? (unsigned)id : SPIRIT_SKIN_FISH];
 }
 

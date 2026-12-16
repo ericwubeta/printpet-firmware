@@ -56,7 +56,7 @@ static void rounded_flush_event(lv_event_t *event)
 lv_display_t *bsp_lvgl_init(void) {
     if (s_disp) return s_disp;
     if (!bsp_display_panel()) {
-        ESP_LOGE(TAG, "请先成功调用 bsp_display_init()");
+        ESP_LOGE(TAG, "Initialize the display first.");
         return NULL;
     }
 
@@ -64,7 +64,7 @@ lv_display_t *bsp_lvgl_init(void) {
         // Port 2.9.0 has no public completion handshake for asynchronous deinit.
         // Never overwrite a possibly live context after a partial port failure.
         if (s_port_init_failed) {
-            ESP_LOGE(TAG, "LVGL port 初始化未完成，需重启后重试");
+            ESP_LOGE(TAG, "LVGL init incomplete. Restart and try again.");
             return NULL;
         }
         // 默认 7168B 对多机版刷新路径(快照+snprintf+绘制)余量不足,
@@ -73,7 +73,7 @@ lv_display_t *bsp_lvgl_init(void) {
         pc.task_stack = 10240;
         if (lvgl_port_init(&pc) != ESP_OK) {
             s_port_init_failed = true;
-            ESP_LOGE(TAG, "lvgl_port_init 失败，需重启后重试");
+            ESP_LOGE(TAG, "LVGL port init failed. Restart and try again.");
             return NULL;
         }
         s_port_initialized = true;
@@ -96,7 +96,7 @@ lv_display_t *bsp_lvgl_init(void) {
     // The port mutex is recursive. Keep registration and the mask callback in
     // one critical section, before the new display can produce its first flush.
     if (!lvgl_port_lock(0)) {
-        ESP_LOGE(TAG, "LVGL 初始化加锁失败");
+        ESP_LOGE(TAG, "Could not lock LVGL during startup");
         return NULL;
     }
     lv_display_t *disp = lvgl_port_add_disp(&dc);
@@ -108,7 +108,7 @@ lv_display_t *bsp_lvgl_init(void) {
         mask_registered = lv_display_get_event_count(disp) == count + 1;
     }
     if (!mask_registered) {
-        ESP_LOGE(TAG, "LVGL display 或圆角回调注册失败");
+        ESP_LOGE(TAG, "Could not register the LVGL display or corner mask");
         if (disp) lvgl_port_remove_disp(disp);
         lvgl_port_unlock();
         // Retain the initialized port for retry. Deinit is asynchronous and can
@@ -122,7 +122,7 @@ lv_display_t *bsp_lvgl_init(void) {
     s_disp = disp;
     lvgl_port_unlock();
 
-    ESP_LOGI(TAG, "LVGL 就绪，全局圆角=%d，外部填充=黑色", BSP_LVGL_SCREEN_RADIUS);
+    ESP_LOGI(TAG, "LVGL ready. Corner radius=%d, fill=black", BSP_LVGL_SCREEN_RADIUS);
     return s_disp;
 }
 
@@ -138,7 +138,7 @@ void bsp_lvgl_set_suspended(bool suspend) {
     if (!s_disp) return;
     // lv_timer_enable 与 tick 定时器都要和 LVGL 任务串行,故先拿 port 锁。
     if (!lvgl_port_lock(200)) {
-        ESP_LOGW(TAG, "暂停/恢复 LVGL 时拿锁超时");
+        ESP_LOGW(TAG, "Timed out locking LVGL during a pause or resume");
         return;
     }
     if (suspend) {

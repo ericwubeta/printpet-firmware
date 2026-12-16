@@ -90,7 +90,7 @@ static void usb_guard_cb(void *arg)
     if (usb_serial_jtag_is_connected()) return;      // 还连着 USB,继续禁止 light sleep
     if (s_usb_lock) esp_pm_lock_release(s_usb_lock); // 已断线:放锁,自动 light sleep 生效
     if (s_usb_timer) esp_timer_stop(s_usb_timer);    // 断线后没必要再复查
-    ESP_LOGI(TAG, "USB 已断开,允许 light sleep");
+    ESP_LOGI(TAG, "USB disconnected. Light sleep enabled.");
 }
 
 // 自动 light sleep + DFS(160↔80MHz)。
@@ -104,10 +104,10 @@ static void pm_init(void)
     };
     esp_err_t e = esp_pm_configure(&cfg);
     if (e != ESP_OK) {
-        ESP_LOGW(TAG, "esp_pm_configure 失败: %s", esp_err_to_name(e));
+        ESP_LOGW(TAG, "esp_pm_configure failed: %s", esp_err_to_name(e));
         return;
     }
-    ESP_LOGI(TAG, "PM 就绪: DFS 80~160MHz, 自动 light sleep 开");
+    ESP_LOGI(TAG, "Power saving ready: 80-160 MHz, automatic light sleep.");
 
     esp_pm_lock_create(ESP_PM_NO_LIGHT_SLEEP, 0, "usb_guard", &s_usb_lock);
     if (s_usb_lock) esp_pm_lock_acquire(s_usb_lock);
@@ -137,7 +137,7 @@ static void screen_off_tick(void *arg)
     if (s_scr_timer) esp_timer_stop(s_scr_timer);
     s_screen_off = true;
     app_reset_diag_note(APP_RESET_DIAG_SCREEN_OFF, usb_serial_jtag_is_connected(), -1, -1);
-    ESP_LOGI(TAG, "空闲 %us,熄屏", seconds);
+    ESP_LOGI(TAG, "Idle for %us. Screen off.", seconds);
 }
 
 static void screen_off_init(void)
@@ -165,7 +165,7 @@ static bool screen_off_on_key(bsp_btn_t button, bsp_btn_ev_t ev)
         bsp_display_backlight((uint8_t)app_settings_brightness());
         if (s_scr_timer) esp_timer_start_periodic(s_scr_timer, 1000ULL * 1000);
         app_reset_diag_note(APP_RESET_DIAG_SCREEN_ON, usb_serial_jtag_is_connected(), -1, -1);
-        ESP_LOGI(TAG, "按键唤醒,亮屏");
+        ESP_LOGI(TAG, "Button pressed. Screen on.");
         s_wake_button = button;
         s_wake_saw_long = ev == BSP_BTN_LONG;
         s_wake_guard_until_us = s_key_us + 2LL * 1000 * 1000;
@@ -187,12 +187,12 @@ static bool screen_off_on_key(bsp_btn_t button, bsp_btn_ev_t ev)
 
 enum { DEMO_PRINTER, DEMO_PROVISION, DEMO_WIFI, DEMO_SPIRIT, DEMO_SETTINGS, DEMO_RESET };
 static const demo_entry_t DEMOS[] = {
-    [DEMO_PRINTER] = { "打印机", app_printer_enter,   app_printer_exit,   app_printer_key },
-    [DEMO_PROVISION] = { "配网", app_provision_enter, app_provision_exit, app_provision_key },
-    [DEMO_WIFI] = { "切网", app_wifi_menu_enter, app_wifi_menu_exit, app_wifi_menu_key },
-    [DEMO_SPIRIT] = { "精灵", app_spirit_picker_enter, app_spirit_picker_exit, app_spirit_picker_key },
-    [DEMO_SETTINGS] = { "设置", app_settings_enter, app_settings_exit, app_settings_key },
-    [DEMO_RESET] = { "重启测试", app_reset_menu_enter, app_reset_menu_exit, NULL },
+    [DEMO_PRINTER] = { "Printers", app_printer_enter,   app_printer_exit,   app_printer_key },
+    [DEMO_PROVISION] = { "Setup", app_provision_enter, app_provision_exit, app_provision_key },
+    [DEMO_WIFI] = { "Wi-Fi", app_wifi_menu_enter, app_wifi_menu_exit, app_wifi_menu_key },
+    [DEMO_SPIRIT] = { "Spirits", app_spirit_picker_enter, app_spirit_picker_exit, app_spirit_picker_key },
+    [DEMO_SETTINGS] = { "Settings", app_settings_enter, app_settings_exit, app_settings_key },
+    [DEMO_RESET] = { "Restart", app_reset_menu_enter, app_reset_menu_exit, NULL },
 };
 #define DEMO_COUNT (sizeof(DEMOS) / sizeof(DEMOS[0]))
 
@@ -345,8 +345,8 @@ void app_main(void) {
     bsp_i2c_scan();
 
     if (bsp_display_init() != ESP_OK || !bsp_lvgl_init()) {
-        ESP_LOGE(TAG, "显示/LVGL 初始化失败,固件无法继续。"
-                      "检查 SPI 接线(MOSI=%d SCLK=%d CS=%d DC=%d BL=%d)",
+        ESP_LOGE(TAG, "Display initialization failed. Startup stopped."
+                      "Check display wiring (MOSI=%d SCLK=%d CS=%d DC=%d BL=%d)",
                  BSP_LCD_MOSI, BSP_LCD_SCLK, BSP_LCD_CS, BSP_LCD_DC, BSP_LCD_BL);
         return;
     }
@@ -387,5 +387,5 @@ void app_main(void) {
     // 开机动画(拓竹 logo)→ 直接进打印机监控页
     if (bsp_lvgl_lock(1000)) { app_boot_show(boot_done); bsp_lvgl_unlock(); }
 
-    ESP_LOGI(TAG, "就绪:Button=%d", s_ok[0]);
+    ESP_LOGI(TAG, "Ready. Buttons: %d", s_ok[0]);
 }

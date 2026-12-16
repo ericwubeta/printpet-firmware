@@ -53,8 +53,8 @@ static const spirit_device_clip_t s_clips[2][3][4]={
 },
 };
 static const char *const s_text[2][11]={
-{"这场打印还在继续。我在旁边看着，有变化就告诉你。","咦？演出怎么暂停了？原因还不清楚，来看看设备提示。","谢幕时刻到！打印完成，去看看这次的作品吧。","这场打印没有完成。先看设备提示，我们再想办法。","设备报告缺料了。先看看供料提示，再安排下一幕。","温度记录在这里，请看实际数值。","温度这一幕，就按上报来核对。","耗材信息到场，请看实际用料。","线轴点名啦，实际信息在这里。","设备信息到了，请看连接记录。","巡场记录就位，连接状态在这里。"},
-{"打印还在忙呢。你先忙你的，有新变化我再叫你。","嗯？怎么暂停啦？先别猜原因，来看看设备提示。","叮咚，打印完成！快去看看新鲜出炉的小作品吧。","这次打印没完成。先看看设备提示，咱们再想办法。","设备报告缺料啦。来，先看看供料提示。","温度小抄来啦，看看实际数值。","热不热先不猜，照着上报来看。","耗材点名啦，来看看实际用料。","线轴小队报到，信息都在这里。","设备信息来啦，连接情况在这里。","信号小抄到了，来看看上报吧。"},
+{"The show goes on. I'll watch.","Paused. Check the printer.","Curtain call! It's finished.","The print stopped. Check alerts.","Out of filament. Check the spool.","Here are the reported temps.","Let's check the temps.","Here's the filament report.","Let's check the spools.","Here's the connection status.","Let's check the connection."},
+{"It's still going. I've got it.","Paused? Let's check the printer.","It's done! Come see.","It stopped. Check the printer.","Out of filament. Check the spool.","Here are the actual temps.","Let's have a look at the temps.","The spools are checking in.","Here's what the spools report.","Here's how we're connected.","Let's check the signal."},
 };
 static uint32_t crc32(const uint8_t *p,size_t n) {uint32_t c=~0u;for(size_t i=0;i<n;i++){c^=p[i];for(unsigned b=0;b<8;b++)c=(c>>1)^((0u-(c&1u))&0xedb88320u);}return ~c;}
 bool spirit_external_attach(const void *data,size_t size) {

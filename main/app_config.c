@@ -21,7 +21,7 @@ static esp_err_t ensure_open(void) {
     // 直接打开命名空间,能打开即说明 NVS 已可用。
     r = nvs_open(CFG_NVS_NS, NVS_READWRITE, &s_handle);
     if (r == ESP_OK) s_open = true;
-    else ESP_LOGE(TAG, "nvs_open 失败: %s", esp_err_to_name(r));
+    else ESP_LOGE(TAG, "nvs_open failed: %s", esp_err_to_name(r));
     return r;
 }
 
@@ -95,7 +95,7 @@ bool config_save(const device_config_t *cfg) {
     // 兼容键同步到槽 0,老固件回读不丢
     ok &= (nvs_set_str(s_handle, "bambu_sn", cfg->bambu_sn[0]) == ESP_OK);
     ok &= (nvs_commit(s_handle) == ESP_OK);
-    if (!ok) ESP_LOGE(TAG, "config_save 部分写入失败");
+    if (!ok) ESP_LOGE(TAG, "Some settings could not be saved");
     return ok;
 }
 

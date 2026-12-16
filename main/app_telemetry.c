@@ -905,7 +905,7 @@ void app_telemetry_merge(bambu_state_t *st, const char *data, int len, uint64_t 
     if (v) {
         char job[sizeof(st->job)];
         if (decode_job_name(v, ve, job, sizeof(job))) {
-            strlcpy(st->job, job[0] ? job : "等待任务", sizeof(st->job));
+            strlcpy(st->job, job[0] ? job : "Waiting for job", sizeof(st->job));
         }
     }
 

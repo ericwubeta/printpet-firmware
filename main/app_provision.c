@@ -59,9 +59,9 @@ static const char *TAG = "provision";
 // ------------------------------------------------------------ 网页
 
 static const char *PAGE_HTML =
-"<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'>"
+"<!doctype html><html lang='en'><head><meta charset='utf-8'>"
 "<meta name='viewport' content='width=device-width,initial-scale=1'>"
-"<title>" APP_PRODUCT_NAME " 配网</title><style>"
+"<title>" APP_PRODUCT_NAME " Setup</title><style>"
 "body{font-family:system-ui,sans-serif;background:#0b0f16;color:#e6edf3;"
 "max-width:420px;margin:0 auto;padding:20px}"
 "h2{color:#34d97b;font-size:20px;margin:8px 0}"
@@ -88,27 +88,27 @@ static const char *PAGE_HTML =
 "details{margin-top:22px;border-top:1px solid #1e2a38;padding-top:12px}"
 "summary{font-size:13px;color:#6b7a8c;cursor:pointer}"
 "</style></head><body>"
-"<h2>" APP_PRODUCT_NAME " · 配网</h2>"
-"<p>全程手机完成，不需要电脑。</p>"
-"<h3>1. 连接 WiFi（设备要上网才能登录拓竹）</h3>"
-"<button onclick='doScan()'>扫描附近 WiFi</button><div id='aps'></div>"
-"<label>WiFi 名称（点上方列表自动填，隐藏网络手输）</label><input id='ssid'>"
-"<label>WiFi 密码</label><input id='pass' type='password'>"
-"<button id='joinBtn' onclick='joinWifi()'>连接这个 WiFi</button>"
-"<div id='net'>未连接，请先完成本步</div>"
+"<h2>" APP_PRODUCT_NAME " · Setup</h2>"
+"<p>Set up the Passport from your phone.</p>"
+"<h3>1. Connect to Wi-Fi</h3>"
+"<button onclick='doScan()'>Scan for networks</button><div id='aps'></div>"
+"<label>Network name (select above or type it)</label><input id='ssid'>"
+"<label>Wi-Fi password</label><input id='pass' type='password'>"
+"<button id='joinBtn' onclick='joinWifi()'>Connect to Wi-Fi</button>"
+"<div id='net'>Not connected. Choose a network to continue.</div>"
 "<div id='saved'></div>"
-"<h3>2. 拓竹账号（短信登录）</h3>"
-"<label>拓竹账号手机号</label><input id='phone' inputmode='tel'>"
-"<button id='sendBtn' onclick='sendCode()'>发送验证码</button>"
-"<label>短信验证码</label><input id='code' inputmode='numeric' maxlength='6'>"
-"<button id='loginBtn' onclick='doLogin()'>登录并读取打印机</button>"
+"<h3>2. Bambu Lab account (China region)</h3>"
+"<label>Phone number</label><input id='phone' inputmode='tel'>"
+"<button id='sendBtn' onclick='sendCode()'>Send code</button>"
+"<label>SMS verification code</label><input id='code' inputmode='numeric' maxlength='6'>"
+"<button id='loginBtn' onclick='doLogin()'>Sign in and find printers</button>"
 "<div id='discovered' hidden></div>"
-"<details><summary>高级：手动填 Token / 序列号</summary>"
-"<p>仅在接口异常或需要改单台配置时使用，正常流程不用管这里。</p>"
-"<label for='uid'>拓竹 User ID</label><input id='uid' inputmode='numeric' maxlength='32'>"
-"<label for='token'>拓竹 Token（accessToken）</label><input id='token' maxlength='256'>"
+"<details><summary>Advanced: enter a token and serial numbers</summary>"
+"<p>Use manual setup if sign-in fails or you need to edit an individual printer.</p>"
+"<label for='uid'>Bambu User ID</label><input id='uid' inputmode='numeric' maxlength='32'>"
+"<label for='token'>Bambu Token (accessToken)</label><input id='token' maxlength='256'>"
 "<div id='manualPrinters'></div>"
-"<button id='saveBtn' onclick='doSave()' disabled>保存并重启</button>"
+"<button id='saveBtn' onclick='doSave()' disabled>Save and restart</button>"
 "</details>"
 "<div id='msg'></div>"
 "<script>"
@@ -116,9 +116,9 @@ static const char *PAGE_HTML =
 "const printerLimit=" STRINGIFY_NUM(CFG_MACHINE_MAX) ";"
 "const slots=Array.from({length:printerLimit},(_,i)=>i+1);"
 "const fields=['uid','token',...slots.flatMap(i=>['sn'+i,'name'+i])];"
-"for(const i of slots){for(const [key,title,max] of [['sn','序列号',32],['name','名称（选填）',16]]){"
+"for(const i of slots){for(const [key,title,max] of [['sn','Serial number',32],['name','Name (optional)',16]]){"
 "const input=document.createElement('input');input.id=key+i;input.maxLength=max;"
-"const label=document.createElement('label');label.htmlFor=input.id;label.textContent=i+'号机 '+title;"
+"const label=document.createElement('label');label.htmlFor=input.id;label.textContent='Printer '+i+' '+title;"
 "$('#manualPrinters').append(label,input)}}"
 "let netOk=false;"
 "function msg(t,cls){const e=$('#msg');e.textContent=t;e.className=cls||''}"
@@ -133,91 +133,91 @@ static const char *PAGE_HTML =
 "function enc(s){return encodeURIComponent(s)}"
 "async function pollNet(){try{const d=await jget('/netstatus');netOk=!!d.sta;"
 "const n=$('#net');n.className=netOk?'ok':'';"
-"n.textContent=netOk?('已联网：'+d.ssid+' ('+d.ip+')'):'未连接，请先完成本步';"
+"n.textContent=netOk?('Online: '+d.ssid+' ('+d.ip+')'):'Not connected. Connect to Wi-Fi first.';"
 "return netOk}catch(e){return false}}"
-"async function doScan(){msg('扫描中…');"
+"async function doScan(){msg('Scanning…');"
 "try{const d=await jget('/scan');const c=$('#aps');c.innerHTML='';"
-"if(!d.aps.length){msg('没扫到 WiFi，再试一次','err');return}"
+"if(!d.aps.length){msg('No networks found. Try again.','err');return}"
 "const ul=document.createElement('ul');"
 "d.aps.forEach(a=>{const e=li(a.ssid,a.rssi+' dBm','tap');"
 "e.onclick=()=>{$('#ssid').value=a.ssid;$('#pass').focus();"
-"msg('已选 '+a.ssid+'，输密码后点连接')};ul.appendChild(e)});"
-"c.appendChild(ul);msg('点选要连的 WiFi')}catch(e){msg('扫描失败，重试一次','err')}}"
+"msg('Selected '+a.ssid+'. Enter its password and tap Connect to Wi-Fi.')};ul.appendChild(e)});"
+"c.appendChild(ul);msg('Choose a Wi-Fi network.')}catch(e){msg('Scan failed. Try again.','err')}}"
 "function waitNet(){return new Promise(res=>{let t=0;"
 "const iv=setInterval(async()=>{t+=2;const ok=await pollNet();"
 "if(ok||t>=24){clearInterval(iv);res(ok)}},2000)})}"
 "async function joinWifi(){const s=$('#ssid').value.trim();"
-"if(!s){msg('先填或点选 WiFi 名称','err');return}"
+"if(!s){msg('Choose or enter a network name.','err');return}"
 "const b=$('#joinBtn');b.disabled=true;"
-"msg('正在连接 WiFi…热点可能短暂切信道，手机掉线请重连 Bambu-Setup');"
+"msg('Connecting to Wi-Fi… If your phone disconnects, rejoin Bambu-Setup.');"
 "try{const d=await jpost('/joinwifi','ssid='+enc(s)+'&pass='+enc($('#pass').value));"
-"if(!d.ok){msg(d.err||'连接失败','err');b.disabled=false;return}}"
-"catch(e){msg('热点切换导致请求中断，请重连 Bambu-Setup 后查看网络状态','err')}"
+"if(!d.ok){msg(d.err||'Connection failed.','err');b.disabled=false;return}}"
+"catch(e){msg('Rejoin Bambu-Setup and check the status.','err')}"
 "const ok=await waitNet();b.disabled=false;"
-"if(ok){msg('WiFi 已连接，继续第 2 步','ok');loadSaved()}"
-"else msg('WiFi 还没连上，检查密码后重试','err')}"
+"if(ok){msg('Online. Continue to step 2.','ok');loadSaved()}"
+"else msg('Still offline. Check the password and try again.','err')}"
 "async function sendCode(){const p=$('#phone').value.trim();"
-"if(!/^[0-9]{6,15}$/.test(p)){msg('请输入正确的手机号','err');return}"
-"if(!netOk){msg('请先完成第 1 步：连接 WiFi','err');return}"
-"const b=$('#sendBtn');b.disabled=true;msg('正在向拓竹发送验证码…');"
+"if(!/^[0-9]{6,15}$/.test(p)){msg('Enter a valid phone number.','err');return}"
+"if(!netOk){msg('Connect to Wi-Fi first.','err');return}"
+"const b=$('#sendBtn');b.disabled=true;msg('Requesting a code from Bambu Lab…');"
 "try{const d=await jpost('/sendcode','phone='+enc(p));"
-"if(d.ok){msg('验证码已发送，请查收短信','ok');$('#code').focus()}"
-"else msg('发送失败：'+(d.err||'未知错误'),'err')}"
-"catch(e){msg('发送失败，请重试','err')}b.disabled=false}"
+"if(d.ok){msg('Code sent. Check your SMS.','ok');$('#code').focus()}"
+"else msg('Could not send the code: '+(d.err||'Unknown error'),'err')}"
+"catch(e){msg('Could not send the code. Try again.','err')}b.disabled=false}"
 "async function doLogin(){const p=$('#phone').value.trim();"
 "const c=$('#code').value.trim();"
-"if(!/^[0-9]{6,15}$/.test(p)){msg('手机号不对','err');return}"
-"if(!/^[0-9]{6}$/.test(c)){msg('请输入 6 位验证码','err');return}"
-"if(!netOk){msg('请先完成第 1 步：连接 WiFi','err');return}"
-"const b=$('#loginBtn');b.disabled=true;msg('正在登录并读取打印机，请稍候…');"
+"if(!/^[0-9]{6,15}$/.test(p)){msg('Enter a valid phone number.','err');return}"
+"if(!/^[0-9]{6}$/.test(c)){msg('Enter the six-digit code.','err');return}"
+"if(!netOk){msg('Connect to Wi-Fi first.','err');return}"
+"const b=$('#loginBtn');b.disabled=true;msg('Signing in and finding printers…');"
 "try{const d=await jpost('/login','account='+enc(p)+'&code='+enc(c));"
-"if(d.ok&&d.devices){showDiscovered(d);msg(d.more?'已列出前 '+d.devices.length+' 台，其他设备可手动填写':'选择要监控的打印机','ok')}"
-"else if(d.ok){msg('已保存 '+d.count+' 台打印机，设备即将重启…','ok');return}"
-"else msg('登录失败：'+(d.err||'未知错误'),'err')}"
-"catch(e){msg('登录超时，请重试','err')}b.disabled=false}"
+"if(d.ok&&d.devices){showDiscovered(d);msg(d.more?'Showing the first '+d.devices.length+' printers. Add others manually.':'Choose the printers to monitor.','ok')}"
+"else if(d.ok){msg('Saved '+d.count+' printers. Restarting…','ok');return}"
+"else msg('Sign-in failed: '+(d.err||'Unknown error'),'err')}"
+"catch(e){msg('Sign-in timed out. Try again.','err')}b.disabled=false}"
 "function showDiscovered(d){const box=$('#discovered');box.textContent='';box.hidden=false;"
 "const list=document.createElement('ul');const checks=d.devices.map((p,i)=>{"
 "const row=document.createElement('li'),label=document.createElement('label'),check=document.createElement('input');"
 "check.type='checkbox';check.value=p.index;check.style.width='auto';check.checked=d.devices.length<=printerLimit;"
-"label.style.margin='0';label.append(check,document.createTextNode(' '+(p.name||('打印机 '+(i+1)))+' · '+p.serial));"
+"label.style.margin='0';label.append(check,document.createTextNode(' '+(p.name||('Printer '+(i+1)))+' · '+p.serial));"
 "row.append(label);list.append(row);return check});"
-"const save=document.createElement('button');save.textContent='保存所选打印机';"
+"const save=document.createElement('button');save.textContent='Save selected printers';"
 "save.onclick=()=>saveDiscovered(d.session,checks,save);box.append(list,save)}"
 "async function saveDiscovered(session,checks,save){const chosen=checks.filter(c=>c.checked).map(c=>c.value);"
-"if(!chosen.length||chosen.length>printerLimit){msg('请选择 1 到 '+printerLimit+' 台打印机','err');return}"
+"if(!chosen.length||chosen.length>printerLimit){msg('Choose 1 to '+printerLimit+' printers.','err');return}"
 "save.disabled=true;try{const d=await jpost('/discover','session='+session+'&selected='+chosen.join(','));"
-"if(d.ok){msg('已保存 '+d.count+' 台打印机，设备即将重启…','ok');return}"
-"msg(d.err||'保存失败','err')}catch(e){msg('保存失败，请重试','err')}save.disabled=false}"
+"if(d.ok){msg('Saved '+d.count+' printers. Restarting…','ok');return}"
+"msg(d.err||'Could not save.','err')}catch(e){msg('Could not save. Try again.','err')}save.disabled=false}"
 "async function loadSaved(){const d=await jget('/wifis');"
 "const c=$('#saved');c.innerHTML='';if(!d.wifis.length)return;"
 "const ul=document.createElement('ul');"
 "d.wifis.forEach(w=>{const e=li(w.ssid);"
 "const b=document.createElement('button');"
-"b.className='mini';b.textContent='删除';"
+"b.className='mini';b.textContent='Remove';"
 "b.onclick=async()=>{await jpost('/delwifi','idx='+w.i);loadSaved();"
-"msg('已删除 '+w.ssid+'，重启后不再连接')};"
+"msg('Removed '+w.ssid+'. It will not reconnect after restart.')};"
 "e.appendChild(b);ul.appendChild(e)});"
 "c.appendChild(ul)}"
 "async function loadCfg(){try{const d=await jget('/cfg');if(d.err)throw Error(d.err);"
 "fields.forEach(k=>{$('#'+k).value=d[k]||''});$('#saveBtn').disabled=false}"
-"catch(e){msg('读取已保存配置失败，请刷新重试','err')}}"
+"catch(e){msg('Could not read saved settings. Refresh and try again.','err')}}"
 "async function doSave(){const bytes=new TextEncoder();"
 "const longName=slots.find(i=>bytes.encode($('#name'+i).value).length>16);"
-"if(longName){msg(longName+'号机名称过长，请缩短到 16 个 UTF-8 字节以内','err');return}"
+"if(longName){msg('Printer '+longName+': shorten the name to 16 UTF-8 bytes.','err');return}"
 "const b=fields.map(k=>k+'='+enc($('#'+k).value)).join('&');"
 "const button=$('#saveBtn');button.disabled=true;try{const d=await jpost('/save',b);"
-"msg(d.ok?'已保存，设备即将重启…':(d.err||'保存失败'),d.ok?'ok':'err');if(d.ok)return}"
-"catch(e){msg('保存失败，请重试','err')}button.disabled=false}"
+"msg(d.ok?'Saved. Restarting…':(d.err||'Could not save.'),d.ok?'ok':'err');if(d.ok)return}"
+"catch(e){msg('Could not save. Try again.','err')}button.disabled=false}"
 "pollNet();setInterval(pollNet,3000);loadSaved();loadCfg();"
 "</script></body></html>";
 
 static const char *SAVED_HTML =
-"<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'>"
+"<!doctype html><html lang='en'><head><meta charset='utf-8'>"
 "<meta name='viewport' content='width=device-width,initial-scale=1'>"
 "</head><body style='font-family:system-ui;background:#0b0f16;color:#e6edf3;"
 "text-align:center;padding-top:60px'>"
-"<h2 style='color:#34d97b'>已保存</h2>"
-"<p style='color:#6b7a8c'>设备 3 秒后自动重启并开始监控。</p></body></html>";
+"<h2 style='color:#34d97b'>Saved</h2>"
+"<p style='color:#6b7a8c'>The Passport will restart and begin monitoring in 3 seconds.</p></body></html>";
 
 // ------------------------------------------------------------ 表单解析
 // 所有 HTTP handler 顺序执行(httpd 单任务),共享一个静态缓冲省 RAM。
@@ -399,7 +399,7 @@ static bool wait_time_sync(uint32_t ms)
         // app_wifi 路径可能已启动过 SNTP,重复 init 会返回 INVALID_STATE,忽略即可
         esp_netif_sntp_init(&c);
         s_sntp = true;
-        ESP_LOGI(TAG, "SNTP 启动(配网校时)");
+        ESP_LOGI(TAG, "Starting time sync for setup");
     }
 
     TickType_t end = xTaskGetTickCount() + pdMS_TO_TICKS(ms);
@@ -407,7 +407,7 @@ static bool wait_time_sync(uint32_t ms)
         if (xTaskGetTickCount() > end) return false;
         vTaskDelay(pdMS_TO_TICKS(100));
     }
-    ESP_LOGI(TAG, "校时完成,当前 time=%ld", (long)time(NULL));
+    ESP_LOGI(TAG, "Clock synchronized: time=%ld", (long)time(NULL));
     return true;
 }
 
@@ -415,14 +415,14 @@ static bool ensure_online(char *err, int n)
 {
     char ip[20];
     if (!sta_ip(ip, sizeof(ip))) {
-        snprintf(err, n, "请先完成第 1 步：连接 WiFi");
+        snprintf(err, n, "Connect to Wi-Fi first.");
         return false;
     }
     if (!wait_time_sync(10000)) {
-        snprintf(err, n, "WiFi 已连但校时失败，请确认该 WiFi 能正常上网");
+        snprintf(err, n, "Wi-Fi connected, but time sync failed. Check internet access.");
         return false;
     }
-    ESP_LOGI(TAG, "联网就绪 ip=%s time=%ld heap=%u", ip, (long)time(NULL),
+    ESP_LOGI(TAG, "Internet ready: IP=%s time=%ld heap=%u", ip, (long)time(NULL),
              (unsigned)esp_get_free_heap_size());
 
     // DNS 诊断:解析失败时 TLS 连接会一直等到超时
@@ -432,12 +432,12 @@ static bool ensure_online(char *err, int n)
     int gr = getaddrinfo("api.bambulab.cn", "443", &hints, &res);
     if (gr == 0 && res) {
         struct sockaddr_in *sa = (struct sockaddr_in *)res->ai_addr;
-        ESP_LOGD(TAG, "DNS 解析成功 %s:%u, 耗时 %lld ms",
+        ESP_LOGD(TAG, "DNS resolved %s:%u in %lld ms",
                  inet_ntoa(sa->sin_addr), (unsigned)ntohs(sa->sin_port),
                  (long long)((esp_timer_get_time() - t0) / 1000));
         freeaddrinfo(res);
     } else {
-        ESP_LOGE(TAG, "DNS 解析失败: %d, 耗时 %lld ms", gr,
+        ESP_LOGE(TAG, "DNS failed: %d in %lld ms", gr,
                  (long long)((esp_timer_get_time() - t0) / 1000));
     }
     return true;
@@ -519,15 +519,15 @@ static int http_request(const char *path, const char *body, const char *token, h
     }
 
     int64_t t0 = esp_timer_get_time();
-    ESP_LOGD(TAG, "TLS 前: free=%u largest=%u min=%u",
+    ESP_LOGD(TAG, "Before TLS: free=%u largest=%u min=%u",
              (unsigned)esp_get_free_heap_size(),
              (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DEFAULT),
              (unsigned)esp_get_minimum_free_heap_size());
     esp_err_t e = esp_http_client_perform(h);
     int status = (e == ESP_OK && !response->failed) ? esp_http_client_get_status_code(h) : -1;
-    ESP_LOGI(TAG, "%s -> HTTP %d, 耗时 %lld ms", path, status,
+    ESP_LOGI(TAG, "%s -> HTTP %d in %lld ms", path, status,
              (long long)((esp_timer_get_time() - t0) / 1000));
-    if (e != ESP_OK) ESP_LOGE(TAG, "HTTP %s 失败: %s", path, esp_err_to_name(e));
+    if (e != ESP_OK) ESP_LOGE(TAG, "HTTP %s failed: %s", path, esp_err_to_name(e));
     esp_http_client_cleanup(h);
     return status;
 }
@@ -589,8 +589,8 @@ static void api_err(const char *rsp, int status, const char *fallback,
     if (!m) m = json_gets(j, "errmessage");
     if (!m) m = json_gets(j, "msg");
     if (!m) m = json_gets(j, "message");
-    if (m && m[0]) snprintf(out, n, "%s", m);
-    else if (status > 0) snprintf(out, n, "拓竹接口 HTTP %d", status);
+    if (m && m[0]) ESP_LOGW(TAG, "Bambu API returned an error message");
+    if (status > 0) snprintf(out, n, "%s (HTTP %d)", fallback, status);
     else snprintf(out, n, "%s", fallback);
     cJSON_Delete(j);
 }
@@ -691,7 +691,7 @@ static esp_err_t cfg_handler(httpd_req_t *req)
     device_config_t cfg;
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     if (!config_load(&cfg)) {
-        send_json(req, "{\"err\":\"读取已保存配置失败\"}");
+        send_json(req, "{\"err\":\"Could not read saved settings.\"}");
         return ESP_OK;
     }
     // One escaped field at a time. Control bytes can expand to six JSON bytes.
@@ -719,15 +719,15 @@ static esp_err_t addwifi_handler(httpd_req_t *req)
     if (read_body(req, buf, sizeof(buf)) < 0) return ESP_FAIL;
     char ssid[33], pass[65];
     if (!form_field(buf, "ssid", ssid, sizeof(ssid)) || !form_field(buf, "pass", pass, sizeof(pass)) || !ssid[0]) {
-        send_json(req, "{\"err\":\"ssid 为空\"}");
+        send_json(req, "{\"err\":\"Enter a network name.\"}");
         return ESP_OK;
     }
     int slot = wifi_store(ssid, pass);
     if (slot == -2) {
-        send_json(req, "{\"err\":\"已存满 3 组,请先删一组\"}");
+        send_json(req, "{\"err\":\"Only three networks can be saved. Remove one first.\"}");
         return ESP_OK;
     }
-    ESP_LOGI(TAG, "WiFi 写入 %s: 槽%d %s", slot >= 0 ? "成功" : "失败", slot, ssid);
+    ESP_LOGI(TAG, "Wi-Fi save %s: slot %d %s", slot >= 0 ? "succeeded" : "failed", slot, ssid);
     snprintf(out, sizeof(out), "{\"ok\":%d}", slot >= 0 ? 1 : 0);
     send_json(req, out);
     return ESP_OK;
@@ -740,17 +740,17 @@ static esp_err_t joinwifi_handler(httpd_req_t *req)
     if (read_body(req, buf, sizeof(buf)) < 0) return ESP_FAIL;
     char ssid[33], pass[65];
     if (!form_field(buf, "ssid", ssid, sizeof(ssid)) || !form_field(buf, "pass", pass, sizeof(pass)) || !ssid[0]) {
-        send_json(req, "{\"err\":\"先填或点选 WiFi 名称\"}");
+        send_json(req, "{\"err\":\"Choose or enter a network name.\"}");
         return ESP_OK;
     }
 
     int slot = wifi_store(ssid, pass);
     if (slot == -2) {
-        send_json(req, "{\"err\":\"已存满 3 组，请先在下方删一组\"}");
+        send_json(req, "{\"err\":\"You already have three networks. Remove one below.\"}");
         return ESP_OK;
     }
     if (slot < 0) {
-        send_json(req, "{\"err\":\"NVS 写入失败，请重试\"}");
+        send_json(req, "{\"err\":\"Could not save settings. Try again.\"}");
         return ESP_OK;
     }
 
@@ -763,10 +763,10 @@ static esp_err_t joinwifi_handler(httpd_req_t *req)
     esp_wifi_disconnect();                       // 未连接时返回错误,忽略
     esp_err_t e1 = esp_wifi_set_config(WIFI_IF_STA, &wc);
     esp_err_t e2 = esp_wifi_connect();
-    ESP_LOGI(TAG, "WiFi 立即连接 %s: set=%s connect=%s",
+    ESP_LOGI(TAG, "Wi-Fi join %s: set=%s connect=%s",
              ssid, esp_err_to_name(e1), esp_err_to_name(e2));
     if (e1 != ESP_OK) {
-        send_json(req, "{\"err\":\"WiFi 参数设置失败\"}");
+        send_json(req, "{\"err\":\"Could not set Wi-Fi details.\"}");
         return ESP_OK;
     }
     send_json(req, "{\"ok\":1}");
@@ -819,7 +819,7 @@ static esp_err_t sendcode_handler(httpd_req_t *req)
     char phone[20];
     form_field(buf, "phone", phone, sizeof(phone));
     if (!is_digits(phone, 6, 15)) {
-        send_json(req, "{\"err\":\"手机号格式不对\"}");
+        send_json(req, "{\"err\":\"Enter a valid phone number.\"}");
         return ESP_OK;
     }
 
@@ -834,7 +834,7 @@ static esp_err_t sendcode_handler(httpd_req_t *req)
     snprintf(body, sizeof(body), "{\"phone\":\"%s\",\"type\":\"codeLogin\"}", phone);
     char *rsp = malloc(API_RSP_MAX);
     if (!rsp) {
-        send_json(req, "{\"err\":\"内存不足，请重启设备\"}");
+        send_json(req, "{\"err\":\"Memory is low. Restart the Passport.\"}");
         return ESP_OK;
     }
     int status = http_call("/user-service/user/sendsmscode", body, NULL, rsp, API_RSP_MAX);
@@ -842,7 +842,7 @@ static esp_err_t sendcode_handler(httpd_req_t *req)
     if (status == 200) {
         send_json(req, "{\"ok\":1}");
     } else {
-        api_err(rsp, status, "发送失败，请检查 WiFi 网络", err, sizeof(err));
+        api_err(rsp, status, "Could not send a code. Check Wi-Fi.", err, sizeof(err));
         snprintf(s_buf, SBUF, "{\"err\":\"%s\"}", err);
         send_json(req, s_buf);
     }
@@ -908,11 +908,11 @@ static bool save_cloud_printers(httpd_req_t *req, const printer_discovery_t *dra
 {
     device_config_t cfg;
     if (!config_load(&cfg)) {
-        send_json(req, "{\"err\":\"读取原配置失败，请重试\"}");
+        send_json(req, "{\"err\":\"Could not read saved settings. Try again.\"}");
         return false;
     }
     if (!config_wifi_count(&cfg)) {
-        send_json(req, "{\"err\":\"请先完成第 1 步：连接 WiFi\"}");
+        send_json(req, "{\"err\":\"Connect to Wi-Fi first.\"}");
         return false;
     }
     strlcpy(cfg.bambu_uid, draft->uid, sizeof(cfg.bambu_uid));
@@ -925,16 +925,16 @@ static bool save_cloud_printers(httpd_req_t *req, const printer_discovery_t *dra
         strlcpy(cfg.bambu_name[i], device->name, sizeof(cfg.bambu_name[i]));
     }
     if (!config_save(&cfg)) {
-        send_json(req, "{\"err\":\"NVS 写入失败，请重试\"}");
+        send_json(req, "{\"err\":\"Could not save settings. Try again.\"}");
         return false;
     }
     config_mark_provisioned();
-    ESP_LOGI(TAG, "短信登录配置成功: 机器=%d 台 WiFi=%d 组", count, config_wifi_count(&cfg));
+    ESP_LOGI(TAG, "SMS setup saved: %d printers, %d networks", count, config_wifi_count(&cfg));
     char response[40];
     snprintf(response, sizeof(response), "{\"ok\":1,\"count\":%d}", count);
     send_json(req, response);
     if (s_status && bsp_lvgl_lock(500)) {
-        lv_label_set_text(s_status, "已登录，即将重启...");
+        lv_label_set_text(s_status, "Signed in. Restarting…");
         lv_obj_set_style_text_color(s_status, lv_color_hex(0x34D97B), 0);
         bsp_lvgl_unlock();
     }
@@ -985,14 +985,14 @@ static esp_err_t discover_handler(httpd_req_t *req)
     char expected[12];
     snprintf(expected, sizeof(expected), "%u", s_pending_discovery ? s_pending_discovery->session : 0);
     if (!s_pending_discovery || !form_field(body, "session", session, sizeof(session)) || strcmp(session, expected)) {
-        send_json(req, "{\"err\":\"登录选择已失效，请重新登录\"}");
+        send_json(req, "{\"err\":\"Sign-in expired. Sign in again.\"}");
         return ESP_OK;
     }
     int indices[CFG_MACHINE_MAX];
     int count = form_field(body, "selected", selected, sizeof(selected)) ?
                 parse_cloud_selection(selected, s_pending_discovery->count, indices) : 0;
     if (!count) {
-        send_json(req, "{\"err\":\"请选择 1 到 " STRINGIFY_NUM(CFG_MACHINE_MAX) " 台打印机\"}");
+        send_json(req, "{\"err\":\"Choose 1 to " STRINGIFY_NUM(CFG_MACHINE_MAX) " printers.\"}");
     } else if (save_cloud_printers(req, s_pending_discovery, indices, count)) {
         clear_discovery();
     }
@@ -1009,7 +1009,7 @@ static esp_err_t login_handler(httpd_req_t *req)
     if (!form_field(buf, "account", account, sizeof(account)) ||
         !form_field(buf, "code", code, sizeof(code)) ||
         !is_digits(account, 6, 15) || !is_digits(code, 6, 6)) {
-        send_json(req, "{\"err\":\"手机号或验证码格式不对\"}");
+        send_json(req, "{\"err\":\"Check your phone number and verification code.\"}");
         return ESP_OK;
     }
     if (!ensure_online(err, sizeof(err))) {
@@ -1021,7 +1021,7 @@ static esp_err_t login_handler(httpd_req_t *req)
 
     char *rsp = malloc(API_RSP_MAX);
     if (!rsp) {
-        send_json(req, "{\"err\":\"内存不足，请重启设备\"}");
+        send_json(req, "{\"err\":\"Memory is low. Restart the Passport.\"}");
         return ESP_OK;
     }
 
@@ -1030,7 +1030,7 @@ static esp_err_t login_handler(httpd_req_t *req)
     int status = http_call("/user-service/user/login", body, NULL, rsp, API_RSP_MAX);
     ESP_LOGI(TAG, "login HTTP %d", status);
     if (status != 200) {
-        api_err(rsp, status, "登录失败，验证码可能已过期", err, sizeof(err));
+        api_err(rsp, status, "Sign-in failed. The code may have expired.", err, sizeof(err));
         snprintf(s_buf, SBUF, "{\"err\":\"%s\"}", err);
         send_json(req, s_buf);
         free(rsp);
@@ -1039,7 +1039,7 @@ static esp_err_t login_handler(httpd_req_t *req)
 
     cJSON *root = cJSON_Parse(rsp);
     if (!root) {
-        send_json(req, "{\"err\":\"登录响应解析失败\"}");
+        send_json(req, "{\"err\":\"Could not read the sign-in response.\"}");
         free(rsp);
         return ESP_OK;
     }
@@ -1059,7 +1059,7 @@ static esp_err_t login_handler(httpd_req_t *req)
     cJSON_Delete(root);
 
     if (!token[0]) {
-        send_json(req, "{\"err\":\"登录成功但没拿到 accessToken\"}");
+        send_json(req, "{\"err\":\"Sign-in did not return an access token.\"}");
         free(rsp);
         return ESP_OK;
     }
@@ -1072,7 +1072,7 @@ static esp_err_t login_handler(httpd_req_t *req)
         ESP_LOGI(TAG, "preference HTTP %d", status);
     }
     if (!uid[0]) {
-        send_json(req, "{\"err\":\"没取到 User ID，请重试\"}");
+        send_json(req, "{\"err\":\"Could not get the user ID. Try again.\"}");
         free(rsp);
         return ESP_OK;
     }
@@ -1090,7 +1090,7 @@ static esp_err_t login_handler(httpd_req_t *req)
     }
     if (!devs || !cJSON_IsArray(devs)) {
         cJSON_Delete(bind);
-        send_json(req, "{\"err\":\"读取打印机列表失败，可重试或手动填写\"}");
+        send_json(req, "{\"err\":\"Could not find printers. Retry or enter them manually.\"}");
         return ESP_OK;
     }
     int candidates = cJSON_GetArraySize(devs);
@@ -1098,7 +1098,7 @@ static esp_err_t login_handler(httpd_req_t *req)
     printer_discovery_t *draft = calloc(1, sizeof(*draft) + (size_t)candidates * sizeof(draft->devices[0]));
     if (!draft) {
         cJSON_Delete(bind);
-        send_json(req, "{\"err\":\"内存不足，无法读取打印机，请重试\"}");
+        send_json(req, "{\"err\":\"Memory is low. Try finding printers again.\"}");
         return ESP_OK;
     }
     strlcpy(draft->uid, uid, sizeof(draft->uid));
@@ -1106,7 +1106,7 @@ static esp_err_t login_handler(httpd_req_t *req)
     collect_cloud_printers(draft, devs, candidates);
     cJSON_Delete(bind);
     if (draft->count == 0) {
-        send_json(req, "{\"err\":\"账号下没有打印机，请先在拓竹 App 绑定\"}");
+        send_json(req, "{\"err\":\"Link a printer in Bambu Handy first.\"}");
         free(draft);
         return ESP_OK;
     }
@@ -1132,12 +1132,12 @@ static esp_err_t delwifi_handler(httpd_req_t *req)
     char idx[8];
     form_field(buf, "idx", idx, sizeof(idx));
     if (!idx[0]) {              // 缺参数时 atoi("")=0 会误删槽 0,必须挡住
-        send_json(req, "{\"err\":\"缺少 idx\"}");
+        send_json(req, "{\"err\":\"Missing network index.\"}");
         return ESP_OK;
     }
     int i = atoi(idx);
     if (i < 0 || i >= CFG_WIFI_MAX) {
-        send_json(req, "{\"err\":\"下标无效\"}");
+        send_json(req, "{\"err\":\"Network index is invalid.\"}");
         return ESP_OK;
     }
     device_config_t cfg;
@@ -1145,7 +1145,7 @@ static esp_err_t delwifi_handler(httpd_req_t *req)
     cfg.wifi_ssid[i][0] = 0;
     cfg.wifi_pass[i][0] = 0;
     bool ok = config_save(&cfg);
-    ESP_LOGI(TAG, "WiFi 删除 %s: 槽%d", ok ? "成功" : "失败", i);
+    ESP_LOGI(TAG, "Wi-Fi removal %s: slot %d", ok ? "succeeded" : "failed", i);
     snprintf(out, SBUF, "{\"ok\":%d}", ok ? 1 : 0);
     send_json(req, out);
     return ESP_OK;
@@ -1159,17 +1159,17 @@ static esp_err_t save_handler(httpd_req_t *req)
     size_t maximum = 3 * (sizeof(cfg.bambu_uid) + sizeof(cfg.bambu_token) +
                           sizeof(cfg.bambu_sn) + sizeof(cfg.bambu_name)) + 128;
     if ((size_t)req->content_len > maximum) {
-        send_json(req, "{\"err\":\"表单超过最大长度\"}");
+        send_json(req, "{\"err\":\"The form is too large.\"}");
         return ESP_OK;
     }
     if (!config_load(&cfg)) {
-        send_json(req, "{\"err\":\"读取原配置失败，请重试\"}");
+        send_json(req, "{\"err\":\"Could not read saved settings. Try again.\"}");
         return ESP_OK;
     }
     size_t size = (size_t)req->content_len + 1;
     char *buf = malloc(size);
     if (!buf) {
-        send_json(req, "{\"err\":\"内存不足，请重试\"}");
+        send_json(req, "{\"err\":\"Memory is low. Try again.\"}");
         return ESP_OK;
     }
     if (read_body(req, buf, size) < 0) {
@@ -1187,7 +1187,7 @@ static esp_err_t save_handler(httpd_req_t *req)
     }
     free(buf);
     if (!valid) {
-        send_json(req, "{\"err\":\"字段编码有误或超过长度限制\"}");
+        send_json(req, "{\"err\":\"A field is invalid or too long.\"}");
         return ESP_OK;
     }
 
@@ -1195,12 +1195,12 @@ static esp_err_t save_handler(httpd_req_t *req)
     for (int i = 0; i < CFG_MACHINE_MAX; i++) {
         if (!cfg.bambu_sn[i][0]) continue;
         if (!printer_serial_valid(cfg.bambu_sn[i], sizeof(cfg.bambu_sn[i]))) {
-            send_json(req, "{\"err\":\"打印机序列号格式不正确\"}");
+            send_json(req, "{\"err\":\"Check the printer serial number.\"}");
             return ESP_OK;
         }
         for (int j = 0; j < count; j++) {
             if (!strcmp(cfg.bambu_sn[i], cfg.bambu_sn[j])) {
-                send_json(req, "{\"err\":\"打印机序列号重复\"}");
+                send_json(req, "{\"err\":\"A printer serial number appears twice.\"}");
                 return ESP_OK;
             }
         }
@@ -1216,28 +1216,28 @@ static esp_err_t save_handler(httpd_req_t *req)
     }
 
     if (config_wifi_count(&cfg) == 0) {
-        send_json(req, "{\"err\":\"请先在上面添加至少一组 WiFi\"}");
+        send_json(req, "{\"err\":\"Add at least one Wi-Fi network above.\"}");
         return ESP_OK;
     }
     if (!cfg.bambu_uid[0] || !cfg.bambu_token[0] || !count) {
-        send_json(req, "{\"err\":\"请填写 User ID、Token 和至少一台打印机序列号\"}");
+        send_json(req, "{\"err\":\"Enter your user ID, token and at least one printer serial number.\"}");
         return ESP_OK;
     }
 
     bool ok = config_save(&cfg);
     if (ok) config_mark_provisioned();
-    ESP_LOGI(TAG, "配置保存%s: WiFi=%d 组 机器=%d 台", ok ? "成功" : "失败",
+    ESP_LOGI(TAG, "Settings save %s: %d networks, %d printers", ok ? "succeeded" : "failed",
              config_wifi_count(&cfg), count);
 
     if (!ok) {
-        send_json(req, "{\"err\":\"NVS 写入失败,请重试\"}");
+        send_json(req, "{\"err\":\"Could not save settings. Try again.\"}");
         return ESP_OK;
     }
     send_json(req, "{\"ok\":1}");
 
     // 屏幕同步提示(网页线程,操作 LVGL 必须加锁)
     if (s_status && bsp_lvgl_lock(500)) {
-        lv_label_set_text(s_status, "已保存,即将重启...");
+        lv_label_set_text(s_status, "Saved. Restarting…");
         lv_obj_set_style_text_color(s_status, lv_color_hex(0x34D97B), 0);
         bsp_lvgl_unlock();
     }
@@ -1254,7 +1254,7 @@ static void start_web(void)
     config.task_priority = 4;
     httpd_handle_t server = NULL;
     if (httpd_start(&server, &config) != ESP_OK) {
-        ESP_LOGE(TAG, "HTTP server 启动失败");
+        ESP_LOGE(TAG, "Could not start setup web server");
         return;
     }
     httpd_uri_t root      = { .uri = "/",          .method = HTTP_GET,  .handler = root_handler,      .user_ctx = NULL };
@@ -1307,7 +1307,7 @@ static bool s_ap_started;
 void app_provision_start(void)
 {
     if (s_ap_started) return;
-    ESP_LOGI(TAG, "进入配网模式");
+    ESP_LOGI(TAG, "Entering Setup");
 
     esp_err_t nvs_r = nvs_flash_init();
     if (nvs_r != ESP_OK) {
@@ -1379,9 +1379,9 @@ void app_provision_start(void)
         ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &wcfg));
         ESP_ERROR_CHECK(esp_wifi_start());
         esp_err_t e = esp_wifi_connect();
-        ESP_LOGI(TAG, "热点已就绪,STA 重连: %s", esp_err_to_name(e));
+        ESP_LOGI(TAG, "Setup hotspot ready. Wi-Fi reconnect: %s", esp_err_to_name(e));
     }
-    ESP_LOGI(TAG, "softAP 就绪 SSID=%s PASS=%s,手机连后访问 http://192.168.4.1",
+    ESP_LOGI(TAG, "Setup hotspot: %s (WPA2: %s). Open http://192.168.4.1",
              PROV_SSID, PROV_PASS);
 
     start_web();
@@ -1424,7 +1424,7 @@ void app_provision_enter(void)
     lv_obj_set_style_border_width(s_scr, 0, 0);
     lv_obj_set_style_pad_all(s_scr, 0, 0);
 
-    lv_obj_t *title = plabel(s_scr, "设备配网", &font_zh20, 0x34D97B);
+    lv_obj_t *title = plabel(s_scr, "Wi-Fi Setup", &font_zh20, 0x34D97B);
     lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 8);
     lv_obj_t *sep = lv_obj_create(s_scr);
     lv_obj_remove_flag(sep, LV_OBJ_FLAG_SCROLLABLE);
@@ -1434,18 +1434,18 @@ void app_provision_enter(void)
     lv_obj_set_style_border_width(sep, 0, 0);
     lv_obj_set_style_radius(sep, 0, 0);
 
-    step(s_scr, 48,  "1", "手机连接热点", PROV_SSID, 0xE6EDF3);
-    step(s_scr, 98,  "2", "热点密码",     PROV_PASS, 0xE6EDF3);
-    step(s_scr, 148, "3", "手机打开网页",  "192.168.4.1", 0x34D97B);
-    step(s_scr, 198, "4", "网页连WiFi+短信登录", NULL, 0);
+    step(s_scr, 48,  "1", "Join this hotspot", PROV_SSID, 0xE6EDF3);
+    step(s_scr, 98,  "2", "Hotspot password",     PROV_PASS, 0xE6EDF3);
+    step(s_scr, 148, "3", "Open this address",  "192.168.4.1", 0x34D97B);
+    step(s_scr, 198, "4", "Join Wi-Fi and sign in", NULL, 0);
 
-    lv_obj_t *hint = plabel(s_scr, "全程手机完成，无需电脑；登录后自动填好账号和打印机",
+    lv_obj_t *hint = plabel(s_scr, "Finish setup on your phone.",
                             &font_zh14, 0x6B7A8C);
-    lv_obj_set_width(hint, 220);
+    lv_obj_set_width(hint, 204);
     lv_label_set_long_mode(hint, LV_LABEL_LONG_WRAP);
     lv_obj_align(hint, LV_ALIGN_TOP_LEFT, 18, 236);
 
-    s_status = plabel(s_scr, "等待配置 · 长按OK返回", &font_zh14, 0x6B7A8C);
+    s_status = plabel(s_scr, "Hold OK to leave Setup", &font_zh14, 0x6B7A8C);
     lv_obj_align(s_status, LV_ALIGN_BOTTOM_MID, 0, -14);
 
     lv_screen_load(s_scr);

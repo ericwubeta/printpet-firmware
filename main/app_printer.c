@@ -162,55 +162,55 @@ static const char *chatter_text(spirit_skin_id_t skin, spirit_action_t action,
                                 const bambu_state_t *st, uint64_t now_ms)
 {
     static const char *const idle[SPIRIT_SKIN_COUNT][3] = {
-        {"本鱼待命中。", "闲着，随时开工呀。", "没事做，陪你待着。"},
-        {"暂时没有任务。", "空闲中，随时可以开始。", "没有在打的单子。"},
-        {"当前无打印任务。", "空闲，等待任务。", "没有进行中的任务。"},
-        {"这会儿空闲。", "闲着，等你。", "没活儿，待机。"},
-        {"幕间休息，等下一场。", "舞台就绪，等待任务。", "有新消息再叫我。"},
-        {"这会儿没单，陪你玩会儿。", "机器歇着，我也歇会儿。", "主人，下一单打什么？"},
+        {"This fish is on standby.", "Ready when you are.", "I'll keep you company."},
+        {"Nothing in the queue.", "Ready for the next print.", "No job running."},
+        {"No print in progress.", "Idle and ready.", "Nothing printing now."},
+        {"Quiet for now.", "Just waiting for you.", "No job. Standing by."},
+        {"Intermission.", "The stage is ready.", "Call me for the next act."},
+        {"It's quiet. Let's hang out.", "The printer's taking a break.", "What's our next print?"},
     };
     static const char *const printing[SPIRIT_SKIN_COUNT][3] = {
-        {"还在打印。", "机器还在动。", "打着呢，我看着。"},
-        {"我在这儿看着进度。", "打印进行中。", "还在打，我留意着。"},
-        {"状态已核对，继续观察。", "打印中，持续观察。", "任务进行中。"},
-        {"这单还在打。", "还在跑，我盯着。", "没打完，等着。"},
-        {"这场演出还在继续。", "下一幕还在准备。", "进度有消息，我会告诉你。"},
-        {"这单我盯着呢。", "机器忙着，我来陪你。", "还在打，有新消息叫你。"},
+        {"Still printing.", "The printer is busy.", "I'm on watch."},
+        {"I'll watch the progress.", "Print underway.", "Still going. I'm here."},
+        {"All steady. Watching.", "Print underway. Watching.", "The job is running."},
+        {"This one's still going.", "I'm watching it run.", "Still going. Hang on."},
+        {"The show goes on.", "The next act is in the works.", "I'll let you know how it goes."},
+        {"I've got this one.", "It's busy. I'll stay with you.", "I'll let you know when it's ready."},
     };
     static char buf[64];
     static unsigned pick;
     unsigned role = (unsigned)skin < SPIRIT_SKIN_COUNT ? (unsigned)skin : 0;
     unsigned k = pick++ % 3u;
     if (action == SPIRIT_PRINTING) {
-        const char *model = st->model[0] ? st->model : "打印机";
+        const char *model = st->model[0] ? st->model : "Printer";
         if (app_telemetry_fresh(st->remain_valid, st->remain_ms, now_ms)) {
             int remain = st->remain_min;
             switch (role) {
             case 0:
-                if (k == 0) snprintf(buf, sizeof(buf), "还剩%d分钟，我盯着呢。", remain);
-                else if (k == 1) snprintf(buf, sizeof(buf), "还有%d分钟，我陪着你。", remain);
-                else snprintf(buf, sizeof(buf), "%d分钟就好，别急呀。", remain);
+                if (k == 0) snprintf(buf, sizeof(buf), "%d min left. I'm on watch.", remain);
+                else if (k == 1) snprintf(buf, sizeof(buf), "%d min to go. I'll stay here.", remain);
+                else snprintf(buf, sizeof(buf), "About %d min to go.", remain);
                 break;
             case 1:
-                if (k == 0) snprintf(buf, sizeof(buf), "进度%d%%，还剩%d分钟。", st->pct, remain);
-                else if (k == 1) snprintf(buf, sizeof(buf), "还剩%d分钟，节奏正常。", remain);
-                else snprintf(buf, sizeof(buf), "大约%d分钟后完成。", remain);
+                if (k == 0) snprintf(buf, sizeof(buf), "%d%% done · %d min left.", st->pct, remain);
+                else if (k == 1) snprintf(buf, sizeof(buf), "%d min left. All steady.", remain);
+                else snprintf(buf, sizeof(buf), "About %d min until it's done.", remain);
                 break;
             case 2:
-                if (k == 0) snprintf(buf, sizeof(buf), "还剩%d分钟，继续观察。", remain);
-                else if (k == 1) snprintf(buf, sizeof(buf), "剩余%d分钟，状态稳定。", remain);
-                else snprintf(buf, sizeof(buf), "%d分钟后可以验收。", remain);
+                if (k == 0) snprintf(buf, sizeof(buf), "%d min left. Watching.", remain);
+                else if (k == 1) snprintf(buf, sizeof(buf), "%d min left. All stable.", remain);
+                else snprintf(buf, sizeof(buf), "Ready in %d min.", remain);
                 break;
             case 4:
-                snprintf(buf, sizeof(buf), "这场演出还剩%d分钟。", remain);
+                snprintf(buf, sizeof(buf), "The show has %d min left.", remain);
                 break;
             case 5:
-                snprintf(buf, sizeof(buf), "主人，这单还剩%d分钟哦。", remain);
+                snprintf(buf, sizeof(buf), "Just %d more min!", remain);
                 break;
             default:
-                if (k == 0) snprintf(buf, sizeof(buf), "这单还剩%d分钟。", remain);
-                else if (k == 1) snprintf(buf, sizeof(buf), "还有%d分钟，我盯着。", remain);
-                else snprintf(buf, sizeof(buf), "%d分钟，等着吧。", remain);
+                if (k == 0) snprintf(buf, sizeof(buf), "%d min left for this one.", remain);
+                else if (k == 1) snprintf(buf, sizeof(buf), "%d min to go. I'm watching.", remain);
+                else snprintf(buf, sizeof(buf), "%d min. Hang on.", remain);
                 break;
             }
             return buf;
@@ -219,29 +219,29 @@ static const char *chatter_text(spirit_skin_id_t skin, spirit_action_t action,
             switch (role) {
             case 0:
                 if (k == 0) snprintf(buf, sizeof(buf), "%s %d%%", model, st->pct);
-                else if (k == 1) snprintf(buf, sizeof(buf), "已经%d%%啦。", st->pct);
-                else snprintf(buf, sizeof(buf), "%s打到%d%%。", model, st->pct);
+                else if (k == 1) snprintf(buf, sizeof(buf), "Already at %d%%.", st->pct);
+                else snprintf(buf, sizeof(buf), "%s is at %d%%.", model, st->pct);
                 break;
             case 1:
-                if (k == 0) snprintf(buf, sizeof(buf), "%s打印中", model);
-                else if (k == 1) snprintf(buf, sizeof(buf), "当前进度%d%%，继续。", st->pct);
-                else snprintf(buf, sizeof(buf), "打印到%d%%了。", st->pct);
+                if (k == 0) snprintf(buf, sizeof(buf), "%s is printing", model);
+                else if (k == 1) snprintf(buf, sizeof(buf), "%d%% done. Keep going.", st->pct);
+                else snprintf(buf, sizeof(buf), "It's at %d%%.", st->pct);
                 break;
             case 2:
-                if (k == 0) snprintf(buf, sizeof(buf), "打印进度%d%%", st->pct);
-                else if (k == 1) snprintf(buf, sizeof(buf), "进度%d%%，已核对。", st->pct);
-                else snprintf(buf, sizeof(buf), "当前完成%d%%。", st->pct);
+                if (k == 0) snprintf(buf, sizeof(buf), "%d%% printed", st->pct);
+                else if (k == 1) snprintf(buf, sizeof(buf), "Progress checked: %d%%.", st->pct);
+                else snprintf(buf, sizeof(buf), "%d%% complete.", st->pct);
                 break;
             case 4:
-                snprintf(buf, sizeof(buf), "这场演出进度%d%%。", st->pct);
+                snprintf(buf, sizeof(buf), "The show is %d%% done.", st->pct);
                 break;
             case 5:
-                snprintf(buf, sizeof(buf), "打到%d%%啦，我还盯着呢。", st->pct);
+                snprintf(buf, sizeof(buf), "%d%%. I'm on watch.", st->pct);
                 break;
             default:
-                if (k == 0) snprintf(buf, sizeof(buf), "这单%d%%了。", st->pct);
-                else if (k == 1) snprintf(buf, sizeof(buf), "%d%%，不急。", st->pct);
-                else snprintf(buf, sizeof(buf), "进度%d%%。", st->pct);
+                if (k == 0) snprintf(buf, sizeof(buf), "This one's at %d%%.", st->pct);
+                else if (k == 1) snprintf(buf, sizeof(buf), "%d%%. No rush.", st->pct);
+                else snprintf(buf, sizeof(buf), "Progress: %d%%.", st->pct);
                 break;
             }
             return buf;
@@ -392,11 +392,11 @@ static void refresh_bubble(uint64_t now_ms)
 // 状态 → 中文/颜色
 static const char *state_zh(const char *st, uint32_t *col)
 {
-    if (!st || !st[0] || !strcmp(st, "IDLE"))  { *col = C_DIM;   return "空闲"; }
-    if (!strcmp(st, "RUNNING"))                { *col = C_GREEN; return "打印中"; }
-    if (!strcmp(st, "PAUSE"))                  { *col = C_YELLOW; return "已暂停"; }
-    if (!strcmp(st, "FAILED"))                 { *col = C_RED;   return "打印失败"; }
-    if (!strcmp(st, "FINISH"))                 { *col = C_CYAN;  return "打印完成"; }
+    if (!st || !st[0] || !strcmp(st, "IDLE"))  { *col = C_DIM;   return "Idle"; }
+    if (!strcmp(st, "RUNNING"))                { *col = C_GREEN; return "Printing"; }
+    if (!strcmp(st, "PAUSE"))                  { *col = C_YELLOW; return "Paused"; }
+    if (!strcmp(st, "FAILED"))                 { *col = C_RED;   return "Print failed"; }
+    if (!strcmp(st, "FINISH"))                 { *col = C_CYAN;  return "Print complete"; }
     *col = C_DIM;
     return st;
 }
@@ -450,7 +450,7 @@ static void status_bar_build(void)
     lv_obj_set_style_radius(s_bar, 0, 0);
     rect(s_scr, 0, BAR_Y + BAR_H, 240, 1, C_LINE);
     s_bar_lbl = label(s_bar, &font_zh14, C_DIM, LV_TEXT_ALIGN_LEFT);
-    lv_label_set_text(s_bar_lbl, "等待数据");
+    lv_label_set_text(s_bar_lbl, "Waiting for data");
     lv_label_set_long_mode(s_bar_lbl, LV_LABEL_LONG_DOT);
     lv_obj_set_size(s_bar_lbl, 226, 16); // One line, including long machine names/SSIDs.
     lv_obj_set_pos(s_bar_lbl, 7, 1);
@@ -465,7 +465,8 @@ static void refresh_status_bar(const bambu_state_t *st)
     bool fresh = spirit_status_fresh(&status, spirit_now_ms());
     if (fresh && st->hms_count > 0) {
         static char buf[MSG_MAX];
-        const char *txt = hms_lookup(st->hms[0].code, buf, sizeof(buf));
+        snprintf(buf, sizeof(buf), "HMS %08X", (unsigned)st->hms[0].code);
+        const char *txt = buf;
         if (cust && machines >= 2) {
             static char t2[96];
             snprintf(t2, sizeof(t2), "%s · %s", cust, txt);
@@ -482,19 +483,19 @@ static void refresh_status_bar(const bambu_state_t *st)
         // 状态条常驻显示当前连的 WiFi 名,出门自动切网后不用翻页也能确认。
         // 名字最长 32 字节,缓冲给足;超宽由 label 的 DOT 模式末尾省略。
         const char *cloud = st->cloud == BAMBU_CLOUD_ONLINE    ? NULL
-                          : st->cloud == BAMBU_CLOUD_CONNECTING ? "连接中" : "离线";
+                          : st->cloud == BAMBU_CLOUD_CONNECTING ? "Connecting" : "Offline";
         const char *ssid = app_wifi_current_ssid();
         static char t[96];
         if (cust && machines >= 2) {
             if (cloud && ssid)      snprintf(t, sizeof(t), "%s · %s · %s", cust, cloud, ssid);
-            else if (cloud)         snprintf(t, sizeof(t), "%s · %s · 未联网", cust, cloud);
+            else if (cloud)         snprintf(t, sizeof(t), "%s · %s · Offline", cust, cloud);
             else if (ssid)          snprintf(t, sizeof(t), "%s · %s", cust, ssid);
-            else                    snprintf(t, sizeof(t), "%s · 在线", cust);
+            else                    snprintf(t, sizeof(t), "%s · Online", cust);
         } else {
             if (cloud && ssid)      snprintf(t, sizeof(t), "%s · %s", cloud, ssid);
-            else if (cloud)         snprintf(t, sizeof(t), "%s · 未联网", cloud);
+            else if (cloud)         snprintf(t, sizeof(t), "%s · Offline", cloud);
             else if (ssid)          snprintf(t, sizeof(t), "%s", ssid);
-            else                    snprintf(t, sizeof(t), "在线");
+            else                    snprintf(t, sizeof(t), "Online");
         }
         lv_label_set_text(s_bar_lbl, t);
         lv_obj_set_style_bg_color(s_bar, lv_color_hex(C_PANEL), 0);
@@ -507,7 +508,7 @@ static void refresh_status_bar(const bambu_state_t *st)
 static void page_progress_build(lv_obj_t *p)
 {
     s_status = label(p, &font_zh20, C_GREEN, LV_TEXT_ALIGN_CENTER);
-    lv_label_set_text(s_status, "等待数据");
+    lv_label_set_text(s_status, "Waiting for data");
     lv_obj_align(s_status, LV_ALIGN_TOP_MID, 0, 0);
 
     s_job = label(p, &font_zh14, C_DIM, LV_TEXT_ALIGN_CENTER);
@@ -530,7 +531,7 @@ static void page_progress_build(lv_obj_t *p)
     lv_label_set_text(s_time_lbl, "");
     lv_obj_align(s_time_lbl, LV_ALIGN_TOP_MID, 0, 218);
     s_time_hint = label(p, &font_zh14, C_DIM, LV_TEXT_ALIGN_CENTER);
-    lv_label_set_text(s_time_hint, "OK 刷新");
+    lv_label_set_text(s_time_hint, "OK Refresh");
     lv_obj_align(s_time_hint, LV_ALIGN_TOP_MID, 0, 242);
 }
 
@@ -543,13 +544,13 @@ static void refresh_progress(const bambu_state_t *st)
     uint32_t color = C_DIM;
     const char *title;
     if (!fresh) {
-        if (st->cloud == BAMBU_CLOUD_CONNECTING) title = "连接中";
-        else if (st->cloud != BAMBU_CLOUD_ONLINE) title = "离线";
-        else if (!st->state_received) title = "等待数据";
-        else title = "数据过期";
+        if (st->cloud == BAMBU_CLOUD_CONNECTING) title = "Connecting";
+        else if (st->cloud != BAMBU_CLOUD_ONLINE) title = "Offline";
+        else if (!st->state_received) title = "No data yet";
+        else title = "Data stale";
         color = C_YELLOW;
     } else if (action == SPIRIT_RUNOUT) {
-        title = "缺料";
+        title = "Out of filament";
         color = C_YELLOW;
     } else {
         title = state_zh(st->gcode_state, &color);
@@ -569,7 +570,7 @@ static void refresh_progress(const bambu_state_t *st)
                               in_job || !fresh ? &lv_font_montserrat_36 : &font_zh20, 0);
     if (in_job && pct_known) lv_label_set_text_fmt(s_primary, "%d%%", pct);
     else if (in_job) lv_label_set_text(s_primary, "--");
-    else lv_label_set_text(s_primary, !fresh ? "--" : action == SPIRIT_FAILED ? "请检查" : "待命");
+    else lv_label_set_text(s_primary, !fresh ? "--" : action == SPIRIT_FAILED ? "Check printer" : "Standing by");
     lv_obj_set_style_text_color(s_primary, lv_color_hex(color), 0);
     // Different font sizes keep the same visual center below the sprite.
     lv_obj_align(s_primary, LV_ALIGN_TOP_MID, 0, in_job || !fresh ? 154 : 162);
@@ -591,16 +592,16 @@ static void refresh_progress(const bambu_state_t *st)
                 time_t eta = time(NULL) + (time_t)st->remain_min * 60;
                 struct tm tmv;
                 localtime_r(&eta, &tmv);
-                snprintf(time_text, sizeof(time_text), "%02d:%02d 完成", tmv.tm_hour, tmv.tm_min);
+                snprintf(time_text, sizeof(time_text), "ETA %02d:%02d", tmv.tm_hour, tmv.tm_min);
             } else if (s_show_eta) {
-                snprintf(time_text, sizeof(time_text), "--:-- 完成");
+                snprintf(time_text, sizeof(time_text), "ETA --:--");
             } else if (st->remain_min >= 60) {
-                snprintf(time_text, sizeof(time_text), "剩余 %dh%02dm", st->remain_min / 60, st->remain_min % 60);
+                snprintf(time_text, sizeof(time_text), "Left %dh%02dm", st->remain_min / 60, st->remain_min % 60);
             } else {
-                snprintf(time_text, sizeof(time_text), "剩余 %dm", st->remain_min);
+                snprintf(time_text, sizeof(time_text), "Left %dm", st->remain_min);
             }
         } else {
-            snprintf(time_text, sizeof(time_text), "%s", s_show_eta ? "--:-- 完成" : "剩余 --");
+            snprintf(time_text, sizeof(time_text), "%s", s_show_eta ? "ETA --:--" : "Left --");
         }
         // The value line itself carries the OK affordance; a separate instruction
         // label would repeat what the layout already shows.
@@ -612,12 +613,12 @@ static void refresh_progress(const bambu_state_t *st)
     }
     lv_label_set_text(s_time_lbl, time_text);
     const char *hint = "";
-    if (!fresh) hint = "OK 刷新";
-    else if (finished) hint = app_spirit_view_finish_acknowledged(s_midx) ? "等待下一次打印" : "按 OK 确认";
-    else if (action == SPIRIT_FAILED) hint = "查看设备页告警";
-    else if (action == SPIRIT_RUNOUT) hint = "请补充耗材";
-    else if (action == SPIRIT_PAUSED) hint = "嗯？暂停了，请检查。";
-    else if (action == SPIRIT_IDLE) hint = "等待下一次打印";
+    if (!fresh) hint = "OK Refresh";
+    else if (finished) hint = app_spirit_view_finish_acknowledged(s_midx) ? "Waiting for next print" : "Press OK to dismiss";
+    else if (action == SPIRIT_FAILED) hint = "See printer alerts";
+    else if (action == SPIRIT_RUNOUT) hint = "Load filament";
+    else if (action == SPIRIT_PAUSED) hint = "Paused. Take a look?";
+    else if (action == SPIRIT_IDLE) hint = "Waiting for next print";
     lv_label_set_text(s_time_hint, hint);
     // The bubble sits on the same bottom strip; hide the hint while it is up.
     lv_obj_set_hidden(s_time_hint, s_bubble_until_ms > now_ms);
@@ -640,11 +641,11 @@ static void page_temp_build(lv_obj_t *p)
     }
     rect(p, 14, 206, 212, 1, C_LINE);
     lv_obj_t *bed = label(p, &font_zh14, C_DIM, LV_TEXT_ALIGN_LEFT);
-    lv_label_set_text(bed, "热床"); lv_obj_set_pos(bed, 14, 212);
+    lv_label_set_text(bed, "Bed"); lv_obj_set_pos(bed, 14, 212);
     s_bed_value = label(p, &font_zh14, C_GREEN_L, LV_TEXT_ALIGN_RIGHT);
     lv_obj_set_pos(s_bed_value, 60, 212); lv_obj_set_width(s_bed_value, 72);
     s_chamber_lbl = label(p, &font_zh14, C_DIM, LV_TEXT_ALIGN_LEFT);
-    lv_label_set_text(s_chamber_lbl, "腔温"); lv_obj_set_pos(s_chamber_lbl, 140, 212);
+    lv_label_set_text(s_chamber_lbl, "Chamb."); lv_obj_set_pos(s_chamber_lbl, 134, 212);
     s_chamber_value = label(p, &font_zh14, C_CYAN, LV_TEXT_ALIGN_RIGHT);
     lv_obj_set_pos(s_chamber_value, 190, 212); lv_obj_set_width(s_chamber_value, 36);
 }
@@ -655,7 +656,7 @@ static void refresh_temp(const bambu_state_t *st)
     bool has_head = st->structured_heads && st->heads.count > 0;
     int count = has_head ? (int)st->heads.count : 1;
     if (count > 4) count = 4;
-    lv_label_set_text_fmt(s_temp_title, count > 1 ? "温度 · %d 喷嘴" : "温度", count);
+    lv_label_set_text_fmt(s_temp_title, count > 1 ? "Temps · %d nozzles" : "Temperatures", count);
 
     // Display order: the active (main) head is always 喷头1; the remaining
     // heads follow in ascending protocol ID order. Reported IDs are sparse
@@ -685,7 +686,7 @@ static void refresh_temp(const bambu_state_t *st)
         bool show = i < shown;
         lv_obj_set_hidden(s_head_compact[i], !show);
         if (!show) continue;
-        char name[20] = "喷嘴";
+        char name[20] = "Nozzle";
         char cv[8] = "--", tv[8] = "--";
         bool ok = false;
         if (has_head) {
@@ -698,8 +699,8 @@ static void refresh_temp(const bambu_state_t *st)
                 snprintf(cv, sizeof(cv), "%d°", cur);
                 snprintf(tv, sizeof(tv), "%d°", target);
             }
-            if (shown == 1) snprintf(name, sizeof(name), "%s", active ? "喷嘴 *" : "喷嘴");
-            else snprintf(name, sizeof(name), "%s喷头%d", active ? "*" : "", i + 1);
+            if (shown == 1) snprintf(name, sizeof(name), "%s", active ? "Nozzle *" : "Nozzle");
+            else snprintf(name, sizeof(name), "%sNozzle %d", active ? "*" : "", i + 1);
         } else {
             ok = online && app_telemetry_fresh(st->nozzle_valid, st->nozzle_ms, now);
             bool target_ok = online && app_telemetry_fresh(st->nozzle_target_valid, st->nozzle_target_ms, now);
@@ -758,7 +759,7 @@ static void refresh_material_tile(int row, const bambu_tray_t *tray, bool visibl
         if (external && tray->tray_name[0]) name = tray->tray_name;
         else if (tray->tray_type[0]) name = tray->tray_type;
         else if (tray->tray_name[0]) name = tray->tray_name;
-        else if (!external) name = tray->is_used ? "耗材" : "空槽";
+        else if (!external) name = tray->is_used ? "Filament" : "Empty";
     }
     lv_label_set_text_fmt(s_ams_type[row], "%s%d %s", !external && tray->active ? "*" : "", row + 1, name);
     bool show_color = show_material && tray->color_valid && (!external || tray->is_used);
@@ -788,7 +789,7 @@ static void refresh_external_spools(const bambu_state_t *st)
             cached = true;
         refresh_material_tile(i, tray, tray->is_used || (empty && i == 0), confirmed, true, now);
     }
-    lv_label_set_text(s_ams_title, cached ? "外挂耗材 · 上次读取" : "外挂耗材");
+    lv_label_set_text(s_ams_title, cached ? "External spool · Cached" : "External spool");
 }
 
 static void refresh_ams(const bambu_state_t *st, int ams_idx)
@@ -797,9 +798,9 @@ static void refresh_ams(const bambu_state_t *st, int ams_idx)
     uint64_t now = spirit_now_ms(); bool online = st->cloud == BAMBU_CLOUD_ONLINE;
     bool humidity_fresh = online && app_telemetry_fresh(a->present, a->humidity_updated_ms, now);
     bool raw_fresh = online && app_telemetry_fresh(a->present, a->humidity_raw_updated_ms, now);
-    char humidity[32] = "湿度 --";
-    if (raw_fresh && a->humidity_raw >= 0) snprintf(humidity, sizeof(humidity), "湿度 %d%%", a->humidity_raw);
-    else if (humidity_fresh && a->humidity > 0) snprintf(humidity, sizeof(humidity), "湿度档 %d", a->humidity);
+    char humidity[32] = "Humidity --";
+    if (raw_fresh && a->humidity_raw >= 0) snprintf(humidity, sizeof(humidity), "Humidity %d%%", a->humidity_raw);
+    else if (humidity_fresh && a->humidity > 0) snprintf(humidity, sizeof(humidity), "Humidity level %d", a->humidity);
     lv_label_set_text_fmt(s_ams_title, "AMS %u · %s", a->id + 1, humidity);
     for (int i = 0; i < BAMBU_TRAY_MAX; i++)
         refresh_material_tile(i, &a->tray[i], true, online, false, now);
@@ -813,7 +814,7 @@ static void refresh_ht(const bambu_state_t *st, int index)
     if (online && app_telemetry_fresh(ht->present, ht->temp_updated_ms, now) && ht->temp >= 0)
         lv_label_set_text_fmt(s_ams_title, "AMS HT %c · %d°", 'A' + index, ht->temp);
     else if (online && app_telemetry_fresh(ht->present, ht->humidity_updated_ms, now) && ht->humidity_raw >= 0)
-        lv_label_set_text_fmt(s_ams_title, "AMS HT %c · 湿度 %d%%", 'A' + index, ht->humidity_raw);
+        lv_label_set_text_fmt(s_ams_title, "AMS HT %c · Humidity %d%%", 'A' + index, ht->humidity_raw);
     else
         lv_label_set_text_fmt(s_ams_title, "AMS HT %c", 'A' + index);
     refresh_material_tile(0, &ht->tray, true, online, false, now);
@@ -825,47 +826,47 @@ static void page_device_build(lv_obj_t *p)
     lv_obj_set_pos(s_d_model, 10, 2); lv_obj_set_width(s_d_model, 220);
     app_spirit_view_create(p, 64, 26);
     s_d_cloud = label(p, &font_zh14, C_DIM, LV_TEXT_ALIGN_LEFT);
-    lv_obj_set_pos(s_d_cloud, 14, 152); lv_obj_set_width(s_d_cloud, 140);
+    lv_obj_set_pos(s_d_cloud, 14, 146); lv_obj_set_width(s_d_cloud, 140);
     for (int i = 0; i < 4; i++) {
         int h = 4 + i * 3;
-        s_sig_bar[i] = rect(p, 158 + i * 5, 168 - h, 3, h, C_LINE);
+        s_sig_bar[i] = rect(p, 158 + i * 5, 162 - h, 3, h, C_LINE);
     }
     s_d_wifi = label(p, &font_zh14, C_DIM, LV_TEXT_ALIGN_RIGHT);
-    lv_obj_set_pos(s_d_wifi, 176, 152); lv_obj_set_width(s_d_wifi, 60);
+    lv_obj_set_pos(s_d_wifi, 176, 146); lv_obj_set_width(s_d_wifi, 60);
     s_d_sn = label(p, &font_zh14, C_DIM, LV_TEXT_ALIGN_LEFT);
-    lv_obj_set_pos(s_d_sn, 14, 174); lv_obj_set_width(s_d_sn, 212);
+    lv_obj_set_pos(s_d_sn, 14, 166); lv_obj_set_width(s_d_sn, 212);
     lv_label_set_long_mode(s_d_sn, LV_LABEL_LONG_DOT);
     s_d_ip = label(p, &font_zh14, C_DIM, LV_TEXT_ALIGN_LEFT);
-    lv_obj_set_pos(s_d_ip, 14, 194); lv_obj_set_width(s_d_ip, 212);
-    rect(p, 14, 210, 212, 1, C_LINE);
+    lv_obj_set_pos(s_d_ip, 14, 184); lv_obj_set_width(s_d_ip, 212);
+    rect(p, 14, 199, 212, 1, C_LINE);
     s_d_hms_lbl = label(p, &font_zh14, C_TEXT, LV_TEXT_ALIGN_LEFT);
-    lv_obj_set_pos(s_d_hms_lbl, 14, 214); lv_obj_set_size(s_d_hms_lbl, 212, 18);
-    lv_label_set_long_mode(s_d_hms_lbl, LV_LABEL_LONG_DOT);
+    lv_obj_set_pos(s_d_hms_lbl, 14, 202); lv_obj_set_size(s_d_hms_lbl, 212, 36);
+    lv_label_set_long_mode(s_d_hms_lbl, LV_LABEL_LONG_WRAP);
 }
 
 static void refresh_device(const bambu_state_t *st)
 {
-    lv_label_set_text(s_d_model, st->model[0] ? st->model : "机型未上报");
+    lv_label_set_text(s_d_model, st->model[0] ? st->model : "Unknown model");
     lv_label_set_text_fmt(s_d_sn, "SN %s", app_mqtt_sn(s_midx));
-    const char *cloud = st->cloud == BAMBU_CLOUD_ONLINE   ? "云端已连接"
-                      : st->cloud == BAMBU_CLOUD_CONNECTING ? "云端连接中" : "云端离线";
+    const char *cloud = st->cloud == BAMBU_CLOUD_ONLINE   ? "Cloud connected"
+                      : st->cloud == BAMBU_CLOUD_CONNECTING ? "Connecting to cloud" : "Cloud offline";
     lv_label_set_text(s_d_cloud, cloud);
     int rssi = app_wifi_connected() ? app_wifi_rssi() : -127;
     int bars = rssi >= -55 ? 4 : rssi >= -65 ? 3 : rssi >= -75 ? 2 : rssi >= -85 ? 1 : 0;
     for (int i = 0; i < 4; i++)
         lv_obj_set_style_bg_color(s_sig_bar[i], lv_color_hex(i < bars ? C_GREEN : C_LINE), 0);
     if (app_wifi_connected()) lv_label_set_text_fmt(s_d_wifi, "%d dBm", rssi);
-    else lv_label_set_text(s_d_wifi, "未连接");
+    else lv_label_set_text(s_d_wifi, "Offline");
     if (st->printer_ip) {
         const uint8_t *ip = (const uint8_t *)&st->printer_ip;
         lv_label_set_text_fmt(s_d_ip, "IP %u.%u.%u.%u", ip[3], ip[2], ip[1], ip[0]);
     } else lv_label_set_text(s_d_ip, "IP --");
     spirit_status_t status = spirit_status(st);
-    if (!spirit_status_fresh(&status, spirit_now_ms())) lv_label_set_text(s_d_hms_lbl, "等待最新设备数据");
+    if (!spirit_status_fresh(&status, spirit_now_ms())) lv_label_set_text(s_d_hms_lbl, "Waiting for fresh data");
     else if (st->hms_count) {
         char text[MSG_MAX]; lv_label_set_text(s_d_hms_lbl, hms_lookup(st->hms[0].code, text, sizeof(text)));
-    } else if (!strcmp(st->gcode_state, "PAUSE")) lv_label_set_text(s_d_hms_lbl, "暂停原因未上报，请检查打印机");
-    else lv_label_set_text(s_d_hms_lbl, "暂无告警");
+    } else if (!strcmp(st->gcode_state, "PAUSE")) lv_label_set_text(s_d_hms_lbl, "Paused. Check the printer.");
+    else lv_label_set_text(s_d_hms_lbl, "No alerts");
 }
 
 // ------------------------------------------------------------ 刷新
@@ -1100,11 +1101,11 @@ static uint32_t ov_state_text(const bambu_state_t *st, char *out, int n)
 {
     spirit_status_t status = spirit_status(st);
     if (!spirit_status_fresh(&status, spirit_now_ms())) {
-        snprintf(out,n,"%s",st->cloud == BAMBU_CLOUD_CONNECTING ? "连接中" : st->cloud != BAMBU_CLOUD_ONLINE ? "离线" : !st->state_received ? "未上报" : "数据过期"); return C_YELLOW;
+        snprintf(out,n,"%s",st->cloud == BAMBU_CLOUD_CONNECTING ? "Connecting" : st->cloud != BAMBU_CLOUD_ONLINE ? "Offline" : !st->state_received ? "No data" : "Data stale"); return C_YELLOW;
     }
     uint32_t color;
-    const char *text = spirit_action_for_status(&status,spirit_now_ms()) == SPIRIT_RUNOUT ? "缺料" : state_zh(st->gcode_state,&color);
-    if (!strcmp(text,"缺料")) color = C_YELLOW;
+    const char *text = spirit_action_for_status(&status,spirit_now_ms()) == SPIRIT_RUNOUT ? "No filament" : state_zh(st->gcode_state,&color);
+    if (!strcmp(text,"No filament")) color = C_YELLOW;
     snprintf(out,n,"%s",text); return color;
 }
 
@@ -1165,12 +1166,12 @@ static void ov_refresh(void)
     bool running = fresh && action == SPIRIT_PRINTING && app_telemetry_fresh(s_work.pct_valid,s_work.pct_ms,now);
     lv_label_set_text_fmt(s_report_value,running ? "%d%%" : "--",s_work.pct);
     char text[48]; ov_state_text(&s_work,text,sizeof(text));
-    if (running && app_telemetry_fresh(s_work.remain_valid,s_work.remain_ms,now)) snprintf(text,sizeof(text),"剩余 %dh%02dm",s_work.remain_min/60,s_work.remain_min%60);
+    if (running && app_telemetry_fresh(s_work.remain_valid,s_work.remain_ms,now)) snprintf(text,sizeof(text),"Left %dh%02dm",s_work.remain_min/60,s_work.remain_min%60);
     if (reply) {
-        static const char *const lines[SPIRIT_SKIN_COUNT] = {"我这边空闲，陪你等呀。","我这里空闲，一起等它完成。","当前空闲，继续协助观察。","我这边没活，陪你盯会儿。","我这边幕间休息，等它谢幕。","我这边空着，陪你看它忙吧。"};
+        static const char *const lines[SPIRIT_SKIN_COUNT] = {"I'm free. I'll wait with you.","I'm free. Let's watch it finish.","Idle. I'll keep watching.","Nothing here. I'll keep watch.","Intermission. Waiting for the finale.","I'm free. Let's watch it work."};
         snprintf(text,sizeof(text),"%s",lines[app_spirit_skin_for_machine(selected)]);
     }
-    if (fresh && action == SPIRIT_PAUSED) snprintf(text,sizeof(text),"嗯？暂停了，请检查。");
+    if (fresh && action == SPIRIT_PAUSED) snprintf(text,sizeof(text),"Paused. Take a look?");
     lv_label_set_text(s_report_line,text);
     app_spirit_view_context(s_work.model,-1,now);
     app_spirit_view_update(selected,&status,now);
@@ -1365,7 +1366,7 @@ void app_printer_enter(void)
     {
         lv_mem_monitor_t mon;
         lv_mem_monitor(&mon);
-        ESP_LOGI("printer", "LVGL池: 总=%d 空=%d 已用=%d%%", (int)mon.total_size,
+        ESP_LOGI("printer", "LVGL pool: total=%d free=%d used=%d%%", (int)mon.total_size,
                  (int)mon.free_size, (int)mon.used_pct);
     }
     refresh_all();

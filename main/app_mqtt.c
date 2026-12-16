@@ -157,7 +157,7 @@ static void on_mqtt(void *handler_arg, esp_event_base_t base, int32_t id, void *
     switch ((esp_mqtt_event_id_t)id) {
     case MQTT_EVENT_CONNECTED:
         reset_report();
-        ESP_LOGI(TAG, "拓竹云已连接(机器数=%d)", s_mcount);
+        ESP_LOGI(TAG, "Connected to Bambu Cloud (%d printers)", s_mcount);
         s_conn_since = esp_timer_get_time();
         if (xSemaphoreTake(s_lock, pdMS_TO_TICKS(100)) == pdTRUE) {
             for (int i = 0; i < s_mcount; i++) {
@@ -174,7 +174,7 @@ static void on_mqtt(void *handler_arg, esp_event_base_t base, int32_t id, void *
             char rt[48];
             snprintf(rt, sizeof(rt), "device/%s/report", sn_at(i));
             esp_mqtt_client_subscribe(s_cli, rt, 0);
-            ESP_LOGI(TAG, "已订阅 %s", rt);
+            ESP_LOGI(TAG, "Subscribed to %s", rt);
             push_pushall(i);
             // Read-only metadata request, once per connection. No printer control.
             char request[64]; snprintf(request, sizeof(request), "device/%s/request", sn_at(i));
@@ -187,7 +187,7 @@ static void on_mqtt(void *handler_arg, esp_event_base_t base, int32_t id, void *
         bool wifi_up = app_wifi_connected();
         ESP_LOGW(TAG, "Cloud disconnect wifi=%d rssi=%d uptime_s=%d",
                  wifi_up, wifi_up ? app_wifi_rssi() : 0, app_mqtt_uptime_sec());
-        ESP_LOGW(TAG, "拓竹云断开,自动重连");
+        ESP_LOGW(TAG, "Bambu Cloud disconnected. Reconnecting.");
         s_conn_since = 0;
         if (xSemaphoreTake(s_lock, pdMS_TO_TICKS(100)) == pdTRUE) {
             for (int i = 0; i < s_mcount; i++) {
@@ -275,16 +275,16 @@ void app_mqtt_start(void)
 #if TEST_EXTRA_MACHINES > 0
     for (int i = 0; i < TEST_EXTRA_MACHINES && s_mcount < BAMBU_MACHINE_MAX; i++) {
         snprintf(s_sn[s_mcount], sizeof(s_sn[0]), "TESTFAKE%07d", i + 1);
-        snprintf(s_name[s_mcount], sizeof(s_name[0]), "测试%d号机", i + 2);
+        snprintf(s_name[s_mcount], sizeof(s_name[0]), "Test printer %d", i + 2);
         s_mcount++;
     }
-    ESP_LOGW(TAG, "多机仿真测试:注入 %d 台假机器,共 %d 台(发版前置 0)",
+    ESP_LOGW(TAG, "Simulation: %d test printers, %d total. Set to 0 for release.",
              TEST_EXTRA_MACHINES, s_mcount);
 #endif
 
     bool configured = s_tok[0] && strncmp(s_tok, "paste", 5) != 0;
     if (!configured) {
-        ESP_LOGW(TAG, "没有拓竹 token(查 NVS/secrets.h),跳过云连接。进'配网'填写账号。");
+        ESP_LOGW(TAG, "Bambu token missing. Open Setup to sign in.");
         return;
     }
 
@@ -340,7 +340,7 @@ void app_mqtt_start(void)
         if (timer) esp_timer_delete(timer);
         ESP_LOGW(TAG, "Could not schedule periodic printer refresh");
     }
-    ESP_LOGI(TAG, "MQTT 启动:%s user=%s 机器=%d 台", BROKER_HOST, s_uid, s_mcount);
+    ESP_LOGI(TAG, "MQTT start: %s user=%s printers=%d", BROKER_HOST, s_uid, s_mcount);
     return;
 
 start_failed:
