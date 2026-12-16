@@ -5,8 +5,8 @@
 #include <stdint.h>
 #include "app_config.h"
 #include "nozzle_schema_decode.h"
+#include "bambu_ams_protocol.h"
 
-#define BAMBU_AMS_MAX   4          // 最多同时挂载的 AMS 台数
 #define BAMBU_TRAY_MAX  4          // 每台 AMS 4 个料槽
 #define BAMBU_EXTERNAL_MAX 2       // 独立的外挂料盘，可与 AMS 同时存在
 #define BAMBU_HMS_MAX   4          // 一次最多记录 4 个 HMS 错误码
@@ -45,6 +45,15 @@ typedef struct {
     bambu_tray_t tray[BAMBU_TRAY_MAX];
 } bambu_ams_t;
 
+// Each AMS HT has one tray, so the extended topology does not allocate
+// four-tray AMS records for every HT on an ESP32-C3.
+typedef struct {
+    bool present;
+    int humidity_raw, temp;
+    uint64_t humidity_updated_ms, temp_updated_ms;
+    bambu_tray_t tray;
+} bambu_ht_t;
+
 typedef struct {
     uint32_t code;             // HMS 完整错误码,如 0x03004000
 } bambu_hms_t;
@@ -82,6 +91,9 @@ typedef struct {
     int   printer_ip;        // net.info[0].ip 原始整数(小端拼接)
 
     bambu_ams_t ams[BAMBU_AMS_MAX];
+    bambu_ht_t ht[BAMBU_HT_MAX];
+    bool material_slot_known;
+    uint16_t material_slot_now;
     bambu_tray_t external_trays[BAMBU_EXTERNAL_MAX];
     bool external_uses_virtual_slots;
     uint8_t external_pending_mask;  // Cached identities awaiting a new spool report.

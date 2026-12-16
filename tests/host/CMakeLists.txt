@@ -33,6 +33,7 @@ foreach(count RANGE 1 8)
 endforeach()
 add_test(NAME mqtt_start_failure_cleanup COMMAND test_mqtt_readonly start-failure)
 add_test(NAME telemetry_job_names COMMAND test_mqtt_readonly job-names)
+add_test(NAME telemetry_ams_ht COMMAND test_mqtt_readonly ams-ht)
 
 option(PRINTPET_UI_TESTS "Build real LVGL monitoring navigation tests" OFF)
 if(PRINTPET_UI_TESTS)

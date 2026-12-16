@@ -20,6 +20,9 @@ esp_err_t bsp_audio_set_format(uint32_t hz, uint8_t bits, uint8_t ch);
 // 提示音这类偶发用途应在播完后立即调用，避免 codec 与 MCLK 长时间常开。
 esp_err_t bsp_audio_close(void);
 
+// Wait for queued samples before closing the codec from the audio worker.
+void bsp_audio_wait_playback(void);
+
 // 播放 / 录音。bytes 为字节数(16bit 单声道时 = 采样数 x 2)。
 esp_err_t bsp_audio_write(const void *pcm, size_t bytes);
 esp_err_t bsp_audio_read(void *pcm, size_t bytes);

@@ -14,6 +14,7 @@ void app_notify_init(void);
 // 请求播放提示音(非阻塞,立即返回;播放放独立任务)。
 void app_notify_trigger(notify_kind_t kind);
 void app_notify_poll(void);
+void app_notify_key(void);
 void app_notify_epoch(int machine);
 void app_notify_voice(int machine, unsigned skin, unsigned kind);
 // Scene-specific clips per role for the temperature / AMS / device pages.

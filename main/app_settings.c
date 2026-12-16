@@ -1,6 +1,4 @@
-// main/app_settings.c —— 菜单里的音量/亮度调节。
-// 两个项目一行一个，OK 在两项之间切换，上下键直接调节当前项；长按 OK 返回菜单。
-// 值保存在 print_spirit 命名空间，重启后继续生效。
+// Persist the four local display and audio preferences.
 #include "app_settings.h"
 
 #include "app_notify.h"
@@ -10,12 +8,16 @@
 #include "font_zh.h"
 #include "lvgl.h"
 #include "nvs.h"
-#include "nvs_flash.h"
+#include "esp_log.h"
+#include <stdatomic.h>
 #include <stdbool.h>
 
 #define NVS_NAMESPACE   "print_spirit"
 #define KEY_VOLUME      "volume"
 #define KEY_BRIGHT      "bright"
+#define KEY_BASIC       "basic_v1"
+#define KEY_VOLUME_TONE "key_volume"
+#define KEY_VOLUME_TONE_DEFAULT 60
 #define STEP            10
 #define VOLUME_DEFAULT  70
 #define BRIGHT_DEFAULT  100
@@ -30,13 +32,20 @@
 
 static unsigned s_volume = VOLUME_DEFAULT;
 static unsigned s_bright = BRIGHT_DEFAULT;
+enum { VOLUME, BRIGHTNESS, KEY_SOUND, KEY_TONE_VOLUME, SCREEN_TIME, ROWS };
+static const unsigned screen_choices[] = {15, 30, 60, 120, 300, 0};
+enum { SCREEN_CHOICES = sizeof(screen_choices) / sizeof(*screen_choices) };
+static atomic_bool s_key_sound, s_key_preview;
+static atomic_uint s_key_volume = KEY_VOLUME_TONE_DEFAULT;
+static atomic_uint s_screen_seconds = 30;
 static bool s_dirty;
-static int s_sel;                       // 0 = 音量, 1 = 亮度
+static lv_timer_t *s_save_timer;
+static unsigned s_sel;
 
 static lv_obj_t *s_screen;
-static lv_obj_t *s_name[2], *s_value[2];
+static lv_obj_t *s_name[ROWS], *s_value[ROWS];
 static lv_obj_t *s_bar[2][10];
-static lv_obj_t *s_help, *s_back;
+
 
 static lv_obj_t *label(lv_obj_t *parent, const lv_font_t *font, uint32_t color,
                        int x, int y, int w, lv_text_align_t align)
@@ -53,6 +62,13 @@ static lv_obj_t *label(lv_obj_t *parent, const lv_font_t *font, uint32_t color,
 static void apply_volume(void) { bsp_audio_set_volume((uint8_t)s_volume); }
 static void apply_bright(void) { bsp_display_backlight((uint8_t)s_bright); }
 
+static unsigned screen_choice(unsigned seconds)
+{
+    for (unsigned i = 0; i < SCREEN_CHOICES; i++)
+        if (screen_choices[i] == seconds) return i;
+    return 1;
+}
+
 void app_settings_init(void)
 {
     nvs_handle_t handle;
@@ -61,32 +77,64 @@ void app_settings_init(void)
     if (nvs_get_u8(handle, KEY_VOLUME, &value) == ESP_OK && value <= 100) s_volume = value;
     if (nvs_get_u8(handle, KEY_BRIGHT, &value) == ESP_OK &&
         value >= BRIGHT_MIN && value <= 100) s_bright = value;
+    uint16_t values[2];
+    size_t size = sizeof(values);
+    if (nvs_get_blob(handle, KEY_BASIC, values, &size) == ESP_OK && size == sizeof(values)) {
+        atomic_store(&s_key_sound, values[0] == 1);
+        atomic_store(&s_screen_seconds, screen_choices[screen_choice(values[1])]);
+    }
+    if (nvs_get_u8(handle, KEY_VOLUME_TONE, &value) == ESP_OK && value <= 100)
+        atomic_store(&s_key_volume, value);
     nvs_close(handle);
 }
 
 unsigned app_settings_volume(void) { return s_volume; }
 unsigned app_settings_brightness(void) { return s_bright; }
+bool app_settings_key_sound(void) { return atomic_load(&s_key_sound); }
+unsigned app_settings_key_volume(void) { return atomic_load(&s_key_volume); }
+bool app_settings_handles_key_preview(void) { return atomic_load(&s_key_preview); }
+unsigned app_settings_screen_seconds(void) { return atomic_load(&s_screen_seconds); }
 
 static void save(void)
 {
     if (!s_dirty) return;
     nvs_handle_t handle;
-    if (nvs_open(NVS_NAMESPACE, NVS_READWRITE, &handle) != ESP_OK) return;
-    nvs_set_u8(handle, KEY_VOLUME, (uint8_t)s_volume);
-    nvs_set_u8(handle, KEY_BRIGHT, (uint8_t)s_bright);
-    nvs_commit(handle);
-    nvs_close(handle);
-    s_dirty = false;
+    esp_err_t error = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &handle);
+    if (error == ESP_OK) {
+        uint16_t basic[] = {app_settings_key_sound(), app_settings_screen_seconds()};
+        error = nvs_set_u8(handle, KEY_VOLUME, (uint8_t)s_volume);
+        if (error == ESP_OK) error = nvs_set_u8(handle, KEY_BRIGHT, (uint8_t)s_bright);
+        if (error == ESP_OK) error = nvs_set_blob(handle, KEY_BASIC, basic, sizeof(basic));
+        if (error == ESP_OK) error = nvs_set_u8(handle, KEY_VOLUME_TONE, (uint8_t)app_settings_key_volume());
+        if (error == ESP_OK) error = nvs_commit(handle);
+        nvs_close(handle);
+    }
+    if (error == ESP_OK) s_dirty = false;
+    else ESP_LOGW("settings", "Settings save failed: %s", esp_err_to_name(error));
+}
+
+static void save_tick(lv_timer_t *timer)
+{
+    s_save_timer = NULL;
+    lv_timer_delete(timer);
+    save();
 }
 
 static void refresh(void)
 {
-    for (int row = 0; row < 2; row++) {
-        unsigned value = row ? s_bright : s_volume;
+    for (unsigned row = 0; row < ROWS; row++) {
+        unsigned value = row == BRIGHTNESS ? s_bright : s_volume;
         bool active = row == s_sel;
-        lv_label_set_text_fmt(s_value[row], "%u%%", value);
+        if (row == KEY_SOUND) lv_label_set_text(s_value[row], app_settings_key_sound() ? "开" : "关");
+        else if (row == KEY_TONE_VOLUME) lv_label_set_text_fmt(s_value[row], "%u%%", app_settings_key_volume());
+        else if (row == SCREEN_TIME) {
+            unsigned seconds = app_settings_screen_seconds();
+            if (seconds) lv_label_set_text_fmt(s_value[row], "%u 秒", seconds);
+            else lv_label_set_text(s_value[row], "常亮");
+        } else lv_label_set_text_fmt(s_value[row], "%u%%", value);
         lv_obj_set_style_text_color(s_name[row], lv_color_hex(active ? C_GREEN : C_DIM), 0);
         lv_obj_set_style_text_color(s_value[row], lv_color_hex(active ? C_GREEN : C_TEXT), 0);
+        if (row >= KEY_SOUND) continue;
         int lit = (int)(value / STEP);
         for (int i = 0; i < 10; i++)
             lv_obj_set_style_bg_color(s_bar[row][i],
@@ -98,6 +146,7 @@ void app_settings_enter(void)
 {
     if (s_screen) return;
     s_sel = 0;
+    atomic_store(&s_key_preview, false);
     s_screen = lv_obj_create(NULL);
     lv_obj_remove_flag(s_screen, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_style_bg_color(s_screen, lv_color_hex(C_BG), 0);
@@ -110,11 +159,14 @@ void app_settings_enter(void)
     lv_obj_t *version = label(s_screen, &font_zh14, C_DIM, 120, 20, 100, LV_TEXT_ALIGN_RIGHT);
     lv_label_set_text(version, "v" FW_VERSION);
 
-    for (int row = 0; row < 2; row++) {
-        int y = 84 + row * 68;
+    const int positions[] = {51, 94, 139, 169, 198};
+    const char *names[] = {"音量", "亮度", "按键音", "按键音量", "亮屏时间"};
+    for (unsigned row = 0; row < ROWS; row++) {
+        int y = positions[row];
         s_name[row] = label(s_screen, &font_zh14, C_DIM, 20, y, 90, LV_TEXT_ALIGN_LEFT);
-        lv_label_set_text(s_name[row], row ? "亮度" : "音量");
+        lv_label_set_text(s_name[row], names[row]);
         s_value[row] = label(s_screen, &font_zh14, C_TEXT, 130, y, 90, LV_TEXT_ALIGN_RIGHT);
+        if (row >= KEY_SOUND) continue;
         for (int i = 0; i < 10; i++) {
             lv_obj_t *block = lv_obj_create(s_screen);
             lv_obj_remove_style_all(block);
@@ -126,12 +178,12 @@ void app_settings_enter(void)
         }
     }
 
-    lv_obj_t *credit = label(s_screen, &font_zh14, C_DIM, 10, 208, 220, LV_TEXT_ALIGN_CENTER);
+    lv_obj_t *credit = label(s_screen, &font_zh14, C_DIM, 10, 221, 220, LV_TEXT_ALIGN_CENTER);
     lv_label_set_text(credit, "原神 / 米哈游\n芙宁娜·钱琛 / 胡桃·陶典\nAI克隆合成 · 非商用");
 
-    s_help = label(s_screen, &font_zh14, C_DIM, 20, 282, 200, LV_TEXT_ALIGN_CENTER);
+    lv_obj_t *s_help = label(s_screen, &font_zh14, C_DIM, 20, 282, 200, LV_TEXT_ALIGN_CENTER);
     lv_label_set_text(s_help, "OK 切换 · 上下调节");
-    s_back = label(s_screen, &font_zh14, C_DIM, 20, 302, 200, LV_TEXT_ALIGN_CENTER);
+    lv_obj_t *s_back = label(s_screen, &font_zh14, C_DIM, 20, 302, 200, LV_TEXT_ALIGN_CENTER);
     lv_label_set_text(s_back, "长按 OK 返回");
 
     refresh();
@@ -140,6 +192,8 @@ void app_settings_enter(void)
 
 void app_settings_exit(void)
 {
+    atomic_store(&s_key_preview, false);
+    if (s_save_timer) { lv_timer_delete(s_save_timer); s_save_timer = NULL; }
     save();
     if (s_screen) { lv_obj_delete(s_screen); s_screen = NULL; }
 }
@@ -149,14 +203,15 @@ void app_settings_key(bsp_btn_t btn, bsp_btn_ev_t ev)
     if (!s_screen || ev != BSP_BTN_CLICK) return;
 
     if (btn == BSP_BTN_OK) {
-        s_sel ^= 1;
+        s_sel = (s_sel + 1) % ROWS;
+        atomic_store(&s_key_preview, s_sel == KEY_SOUND || s_sel == KEY_TONE_VOLUME);
         refresh();
         return;
     }
     if (btn != BSP_BTN_UP && btn != BSP_BTN_DOWN) return;
 
     int delta = btn == BSP_BTN_UP ? STEP : -STEP;
-    if (s_sel == 0) {
+    if (s_sel == VOLUME) {
         int value = (int)s_volume + delta;
         if (value < 0) value = 0;
         if (value > 100) value = 100;
@@ -169,7 +224,7 @@ void app_settings_key(bsp_btn_t btn, bsp_btn_ev_t ev)
             if (!app_notify_busy())
                 app_notify_page_voice(0, (unsigned)app_spirit_skin_for_machine(0), 0, 0);
         }
-    } else {
+    } else if (s_sel == BRIGHTNESS) {
         int value = (int)s_bright + delta;
         if (value < BRIGHT_MIN) value = BRIGHT_MIN;
         if (value > 100) value = 100;
@@ -178,6 +233,28 @@ void app_settings_key(bsp_btn_t btn, bsp_btn_ev_t ev)
             s_dirty = true;
             apply_bright();
         }
+    } else if (s_sel == KEY_SOUND) {
+        atomic_store(&s_key_sound, !app_settings_key_sound());
+        s_dirty = true;
+        app_notify_key();
+    } else if (s_sel == KEY_TONE_VOLUME) {
+        int volume = (int)app_settings_key_volume() + delta;
+        if (volume < 0) volume = 0;
+        if (volume > 100) volume = 100;
+        if ((unsigned)volume != app_settings_key_volume()) {
+            atomic_store(&s_key_volume, (unsigned)volume);
+            s_dirty = true;
+            app_notify_key();
+        }
+    } else if (s_sel == SCREEN_TIME) {
+        unsigned choice = screen_choice(app_settings_screen_seconds());
+        choice = (choice + SCREEN_CHOICES + delta / STEP) % SCREEN_CHOICES;
+        atomic_store(&s_screen_seconds, screen_choices[choice]);
+        s_dirty = true;
+    }
+    if (s_dirty) {
+        if (s_save_timer) lv_timer_reset(s_save_timer);
+        else s_save_timer = lv_timer_create(save_tick, 350, NULL);
     }
     refresh();
 }

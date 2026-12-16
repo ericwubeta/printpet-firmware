@@ -27,9 +27,9 @@
 #include "esp_timer.h"
 
 #define EXTERNAL_PAGE 10     // Leave the existing physical page IDs intact.
-#define PAGE_MAX (EXTERNAL_PAGE + 1)
-#define EXTERNAL_MATERIAL_VIEW BAMBU_AMS_MAX
-#define MATERIAL_VIEWS (BAMBU_AMS_MAX + 1)
+#define HT_FIRST_PAGE (EXTERNAL_PAGE + 1)
+#define PAGE_MAX (HT_FIRST_PAGE + BAMBU_HT_MAX)
+#define PAGE_DOT_COUNT 9
 #define MSG_MAX  48
 #ifndef CHATTER_PERIOD_MS
 #define CHATTER_PERIOD_MS 180000ULL   // Text-only low-frequency bubble interval.
@@ -91,7 +91,7 @@ static bool s_active;
 
 // 头部
 static lv_obj_t *s_time, *s_bat_pct, *s_bat_fill, *s_cloud_dot;
-static lv_obj_t *s_dots[PAGE_MAX];
+static lv_obj_t *s_dots[PAGE_DOT_COUNT], *s_page_number;
 // 常驻状态条(有 HMS 时显示告警,否则显示云/WiFi 摘要)
 static lv_obj_t *s_bar, *s_bar_lbl;
 
@@ -113,10 +113,10 @@ static lv_obj_t *s_temp_title;
 static lv_obj_t *s_head_compact[4]; // one compact row per nozzle, no pages
 static lv_obj_t *s_chamber_lbl;
 static lv_obj_t *s_bed_value, *s_chamber_value;
-static lv_obj_t *s_ams_title[MATERIAL_VIEWS];
-static lv_obj_t *s_ams_swatch[MATERIAL_VIEWS][BAMBU_TRAY_MAX];
-static lv_obj_t *s_ams_type[MATERIAL_VIEWS][BAMBU_TRAY_MAX];
-static lv_obj_t *s_ams_remain[MATERIAL_VIEWS][BAMBU_TRAY_MAX];
+static lv_obj_t *s_ams_title;
+static lv_obj_t *s_ams_swatch[BAMBU_TRAY_MAX];
+static lv_obj_t *s_ams_type[BAMBU_TRAY_MAX];
+static lv_obj_t *s_ams_remain[BAMBU_TRAY_MAX];
 static lv_obj_t *s_d_sn, *s_d_model, *s_d_cloud, *s_d_wifi, *s_d_ip, *s_d_hms_lbl;
 static lv_obj_t *s_sig_bar[4]; // local WiFi RSSI bars
 static lv_obj_t *s_report_name, *s_report_value, *s_report_line;
@@ -253,6 +253,12 @@ static const char *chatter_text(spirit_skin_id_t skin, spirit_action_t action,
 
 static int voice_kind_for_action(spirit_action_t action);
 
+static bool is_ams_page(int slot)
+{
+    return (slot >= 5 && slot < 5 + BAMBU_AMS_MAX) ||
+           (slot >= HT_FIRST_PAGE && slot < PAGE_MAX);
+}
+
 static const char *page_hint_text(int slot, spirit_skin_id_t skin,
                                   const bambu_state_t *st, uint64_t now_ms,
                                   unsigned variant)
@@ -278,7 +284,7 @@ static const char *page_hint_text(int slot, spirit_skin_id_t skin,
     // Scene-specific spoken line for the temperature/AMS/device pages, so the
     // bubble text always matches the clip (v218-page-voice-v03).
     if (slot >= 1 && slot <= 4) return app_notify_page_text(role, 0, variant);
-    if (slot >= 5 && slot <= 8) return app_notify_page_text(role, 1, variant);
+    if (is_ams_page(slot)) return app_notify_page_text(role, 1, variant);
     if (slot == 9) return app_notify_page_text(role, 2, variant);
     return NULL;
 }
@@ -412,7 +418,11 @@ static void header_build(void)
     lv_obj_set_style_radius(s_cloud_dot, LV_RADIUS_CIRCLE, 0);
 
     // 页点(居中,最多 8 个,按实际页数显示)
-    for (int i = 0; i < PAGE_MAX; i++) {
+    s_page_number = label(s_scr, &lv_font_montserrat_14, C_DIM, LV_TEXT_ALIGN_CENTER);
+    lv_obj_set_pos(s_page_number, 86, 7);
+    lv_obj_set_width(s_page_number, 58);
+    lv_obj_set_hidden(s_page_number, true);
+    for (int i = 0; i < PAGE_DOT_COUNT; i++) {
         s_dots[i] = rect(s_scr, 76 + i * 9, 13, 5, 5, C_LINE);
         lv_obj_set_style_radius(s_dots[i], LV_RADIUS_CIRCLE, 0);
     }
@@ -713,34 +723,33 @@ static void refresh_temp(const bambu_state_t *st)
     else lv_label_set_text(s_chamber_value, "--");
 }
 
-static void page_ams_build(lv_obj_t *p, int ams_idx)
+static void page_ams_build(lv_obj_t *p, int rows)
 {
-    s_ams_title[ams_idx] = label(p, &font_zh14, C_TEXT, LV_TEXT_ALIGN_CENTER);
-    lv_obj_set_pos(s_ams_title[ams_idx], 10, 4); lv_obj_set_width(s_ams_title[ams_idx], 220);
-    bool external = ams_idx == EXTERNAL_MATERIAL_VIEW;
-    int rows = external ? BAMBU_EXTERNAL_MAX : BAMBU_TRAY_MAX;
+    s_ams_title = label(p, &font_zh14, C_TEXT, LV_TEXT_ALIGN_CENTER);
+    lv_obj_set_pos(s_ams_title, 10, 4); lv_obj_set_width(s_ams_title, 220);
+    bool wide = rows < BAMBU_TRAY_MAX;
     // AMS keeps its 2x2 grid. The external view has room for full spool names.
     app_spirit_view_create(p, 64, 30);
     for (int i = 0; i < rows; i++) {
-        int x = external ? 14 : 14 + (i % 2) * 114;
-        int y = 190 + (external ? i : i / 2) * 24;
-        s_ams_swatch[ams_idx][i] = rect(p, x, y + 3, 12, 12, C_LINE);
-        s_ams_type[ams_idx][i] = label(p, &font_zh14, C_TEXT, LV_TEXT_ALIGN_LEFT);
-        lv_obj_set_pos(s_ams_type[ams_idx][i], x + 18, y);
-        lv_obj_set_width(s_ams_type[ams_idx][i], external ? 156 : 58);
-        lv_label_set_long_mode(s_ams_type[ams_idx][i], LV_LABEL_LONG_DOT);
-        s_ams_remain[ams_idx][i] = label(p, &font_zh14, C_DIM, LV_TEXT_ALIGN_RIGHT);
-        lv_obj_set_pos(s_ams_remain[ams_idx][i], x + (external ? 173 : 78), y);
-        lv_obj_set_width(s_ams_remain[ams_idx][i], external ? 38 : 30);
+        int x = wide ? 14 : 14 + (i % 2) * 114;
+        int y = 190 + (wide ? i : i / 2) * 24;
+        s_ams_swatch[i] = rect(p, x, y + 3, 12, 12, C_LINE);
+        s_ams_type[i] = label(p, &font_zh14, C_TEXT, LV_TEXT_ALIGN_LEFT);
+        lv_obj_set_pos(s_ams_type[i], x + 18, y);
+        lv_obj_set_width(s_ams_type[i], wide ? 156 : 58);
+        lv_label_set_long_mode(s_ams_type[i], LV_LABEL_LONG_DOT);
+        s_ams_remain[i] = label(p, &font_zh14, C_DIM, LV_TEXT_ALIGN_RIGHT);
+        lv_obj_set_pos(s_ams_remain[i], x + (wide ? 173 : 78), y);
+        lv_obj_set_width(s_ams_remain[i], wide ? 38 : 30);
     }
 }
 
-static void refresh_material_tile(int view, int row, const bambu_tray_t *tray, bool visible,
+static void refresh_material_tile(int row, const bambu_tray_t *tray, bool visible,
                                   bool online, bool external, uint64_t now)
 {
-    lv_obj_set_hidden(s_ams_swatch[view][row], !visible);
-    lv_obj_set_hidden(s_ams_type[view][row], !visible);
-    lv_obj_set_hidden(s_ams_remain[view][row], !visible);
+    lv_obj_set_hidden(s_ams_swatch[row], !visible);
+    lv_obj_set_hidden(s_ams_type[row], !visible);
+    lv_obj_set_hidden(s_ams_remain[row], !visible);
     if (!visible) return;
     bool fresh = online && app_telemetry_fresh(tray->reported, tray->updated_ms, now);
     bool show_material = fresh || (external && tray->is_used);
@@ -751,12 +760,12 @@ static void refresh_material_tile(int view, int row, const bambu_tray_t *tray, b
         else if (tray->tray_name[0]) name = tray->tray_name;
         else if (!external) name = tray->is_used ? "耗材" : "空槽";
     }
-    lv_label_set_text_fmt(s_ams_type[view][row], "%s%d %s", !external && tray->active ? "*" : "", row + 1, name);
+    lv_label_set_text_fmt(s_ams_type[row], "%s%d %s", !external && tray->active ? "*" : "", row + 1, name);
     bool show_color = show_material && tray->color_valid && (!external || tray->is_used);
-    lv_obj_set_style_bg_color(s_ams_swatch[view][row], lv_color_hex(show_color ? tray->tray_color : C_LINE), 0);
+    lv_obj_set_style_bg_color(s_ams_swatch[row], lv_color_hex(show_color ? tray->tray_color : C_LINE), 0);
     if (fresh && app_telemetry_fresh(tray->pct_valid, tray->pct_updated_ms, now))
-        lv_label_set_text_fmt(s_ams_remain[view][row], "%d%%", tray->tray_pct);
-    else lv_label_set_text(s_ams_remain[view][row], "--");
+        lv_label_set_text_fmt(s_ams_remain[row], "%d%%", tray->tray_pct);
+    else lv_label_set_text(s_ams_remain[row], "--");
 }
 
 static bool has_external_spool(const bambu_state_t *st)
@@ -777,9 +786,9 @@ static void refresh_external_spools(const bambu_state_t *st)
         bool confirmed = online && !(st->external_pending_mask & (1u << i));
         if (tray->is_used && (!confirmed || !app_telemetry_fresh(tray->reported, tray->updated_ms, now)))
             cached = true;
-        refresh_material_tile(EXTERNAL_MATERIAL_VIEW, i, tray, tray->is_used || (empty && i == 0), confirmed, true, now);
+        refresh_material_tile(i, tray, tray->is_used || (empty && i == 0), confirmed, true, now);
     }
-    lv_label_set_text(s_ams_title[EXTERNAL_MATERIAL_VIEW], cached ? "外挂耗材 · 上次读取" : "外挂耗材");
+    lv_label_set_text(s_ams_title, cached ? "外挂耗材 · 上次读取" : "外挂耗材");
 }
 
 static void refresh_ams(const bambu_state_t *st, int ams_idx)
@@ -791,9 +800,23 @@ static void refresh_ams(const bambu_state_t *st, int ams_idx)
     char humidity[32] = "湿度 --";
     if (raw_fresh && a->humidity_raw >= 0) snprintf(humidity, sizeof(humidity), "湿度 %d%%", a->humidity_raw);
     else if (humidity_fresh && a->humidity > 0) snprintf(humidity, sizeof(humidity), "湿度档 %d", a->humidity);
-    lv_label_set_text_fmt(s_ams_title[ams_idx], "AMS %u · %s", a->id + 1, humidity);
+    lv_label_set_text_fmt(s_ams_title, "AMS %u · %s", a->id + 1, humidity);
     for (int i = 0; i < BAMBU_TRAY_MAX; i++)
-        refresh_material_tile(ams_idx, i, &a->tray[i], true, online, false, now);
+        refresh_material_tile(i, &a->tray[i], true, online, false, now);
+}
+
+static void refresh_ht(const bambu_state_t *st, int index)
+{
+    const bambu_ht_t *ht = &st->ht[index];
+    uint64_t now = spirit_now_ms();
+    bool online = st->cloud == BAMBU_CLOUD_ONLINE;
+    if (online && app_telemetry_fresh(ht->present, ht->temp_updated_ms, now) && ht->temp >= 0)
+        lv_label_set_text_fmt(s_ams_title, "AMS HT %c · %d°", 'A' + index, ht->temp);
+    else if (online && app_telemetry_fresh(ht->present, ht->humidity_updated_ms, now) && ht->humidity_raw >= 0)
+        lv_label_set_text_fmt(s_ams_title, "AMS HT %c · 湿度 %d%%", 'A' + index, ht->humidity_raw);
+    else
+        lv_label_set_text_fmt(s_ams_title, "AMS HT %c", 'A' + index);
+    refresh_material_tile(0, &ht->tray, true, online, false, now);
 }
 
 static void page_device_build(lv_obj_t *p)
@@ -869,8 +892,11 @@ static void refresh_header(const bambu_state_t *st)
         lv_label_set_text(s_time, "--:--");
     }
 
-    for (int i = 0; i < PAGE_MAX; i++) {
-        bool on = (i < s_pages_n);
+    bool many_pages = s_pages_n > PAGE_DOT_COUNT;
+    lv_obj_set_hidden(s_page_number, !many_pages);
+    if (many_pages) lv_label_set_text_fmt(s_page_number, "%d/%d", s_cur + 1, s_pages_n);
+    for (int i = 0; i < PAGE_DOT_COUNT; i++) {
+        bool on = !many_pages && i < s_pages_n;
         if (i == s_cur) lv_obj_set_style_bg_color(s_dots[i], lv_color_hex(C_GREEN), 0);
         else            lv_obj_set_style_bg_color(s_dots[i], lv_color_hex(C_LINE), 0);
         if (on) lv_obj_remove_flag(s_dots[i], LV_OBJ_FLAG_HIDDEN);
@@ -932,7 +958,8 @@ static void refresh_all(void)
         refresh_header(&s_work);
         refresh_status_bar(&s_work);
         // Page dots belong to detail navigation, not to the printer list.
-        for (int i = 0; i < PAGE_MAX; i++) lv_obj_set_hidden(s_dots[i], true);
+        lv_obj_set_hidden(s_page_number, true);
+        for (int i = 0; i < PAGE_DOT_COUNT; i++) lv_obj_set_hidden(s_dots[i], true);
         return;
     }
     app_mqtt_snapshot(s_midx, &s_work);
@@ -956,21 +983,22 @@ static void refresh_all(void)
     }
 
     int previous_slot = s_cur >= 0 && s_cur < s_pages_n ? s_slot[s_cur] : 0;
-    int ams_pages = st.ams_count > 0 ? st.ams_count : 0;
-    if (ams_pages > BAMBU_AMS_MAX) ams_pages = BAMBU_AMS_MAX;
-    int temp_pages = 1; // 1-4 nozzles share one compact page; no pager
-    int n = 0; s_slot[n++] = 0;
-    for (int i = 0; i < temp_pages; i++) s_slot[n++] = 1 + i;
-    for (int i = 0; i < ams_pages; i++) s_slot[n++] = 5 + i;
-    if (ams_pages == 0 || has_external_spool(&st)) s_slot[n++] = EXTERNAL_PAGE;
+    int n = 0;
+    s_slot[n++] = 0;
+    s_slot[n++] = 1;   // All nozzles share one temperature page.
+    for (int i = 0; i < BAMBU_AMS_MAX; i++)
+        if (st.ams[i].present) s_slot[n++] = 5 + i;
+    for (int i = 0; i < BAMBU_HT_MAX; i++)
+        if (st.ht[i].present) s_slot[n++] = HT_FIRST_PAGE + i;
+    if (st.ams_count == 0 || has_external_spool(&st)) s_slot[n++] = EXTERNAL_PAGE;
     s_slot[n++] = 9; s_pages_n = n;
+    s_cur = 0;
     for (int i = 0; i < n; i++) if (s_slot[i] == previous_slot) { s_cur = i; break; }
-    if (s_cur >= n) s_cur = n - 1;
     apply_page_vis(s_slot[s_cur]);
     int slot = s_slot[s_cur];
     s_temperature_pair = slot >= 1 && slot <= 4 ? slot - 1 : 0;
     app_spirit_view_context(st.model, slot >= 1 && slot <= 4 ? 6 :
-                            ((slot >= 5 && slot <= 8) || slot == EXTERNAL_PAGE) ? 7 : -1, now_ms);
+                            (is_ams_page(slot) || slot == EXTERNAL_PAGE) ? 7 : -1, now_ms);
     app_spirit_view_update(s_midx, &status, now_ms);
 
     refresh_header(&st);
@@ -981,6 +1009,7 @@ static void refresh_all(void)
     if (slot == 0) refresh_progress(&st);
     else if (slot <= 4) refresh_temp(&st);
     else if (slot <= 8) refresh_ams(&st, slot - 5);
+    else if (slot >= HT_FIRST_PAGE) refresh_ht(&st, slot - HT_FIRST_PAGE);
     else if (slot == EXTERNAL_PAGE) refresh_external_spools(&st);
     else refresh_device(&st);
 
@@ -1190,8 +1219,9 @@ static void apply_page_vis(int show)
         s_pages[show] = page_new();
         if (show == 0) page_progress_build(s_pages[show]);
         else if (show <= 4) page_temp_build(s_pages[show]);
-        else if (show <= 8) page_ams_build(s_pages[show], show - 5);
-        else if (show == EXTERNAL_PAGE) page_ams_build(s_pages[show], EXTERNAL_MATERIAL_VIEW);
+        else if (show <= 8) page_ams_build(s_pages[show], BAMBU_TRAY_MAX);
+        else if (show == EXTERNAL_PAGE) page_ams_build(s_pages[show], BAMBU_EXTERNAL_MAX);
+        else if (show >= HT_FIRST_PAGE) page_ams_build(s_pages[show], 1);
         else page_device_build(s_pages[show]);
         s_built_slot = show;
     }
@@ -1208,9 +1238,10 @@ static void apply_page_vis(int show)
         if (!(s_bubble_sticky && s_bubble_until_ms > now)) {
             app_mqtt_snapshot(s_midx, &s_work);
             unsigned skin = (unsigned)app_spirit_skin_for_machine(s_midx);
-            int page = show <= 4 ? 0 : show <= 8 ? 1 : 2;
+            int page = show <= 4 ? 0 : is_ams_page(show) ? 1 : 2;
+            bool spoken_page = (show >= 1 && show <= 9) || is_ams_page(show);
             unsigned variant = 0;
-            if (show >= 1 && show <= 9) {
+            if (spoken_page) {
                 // Alternate wording on each entry; never repeat the previous one.
                 variant = esp_random() % 2u;
                 if ((int)variant == s_hint_variant[page]) variant ^= 1u;
@@ -1219,7 +1250,7 @@ static void apply_page_vis(int show)
             const char *text = page_hint_text(show, (spirit_skin_id_t)skin, &s_work,
                                               now, variant);
             if (text) bubble_show(text, false);
-            if (show >= 1 && show <= 9)
+            if (spoken_page)
                 app_notify_page_voice(s_midx, skin, (unsigned)page, variant);
         }
     }

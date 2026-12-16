@@ -1,8 +1,8 @@
-# PrintPet Spirit 2.0.8
+# PrintPet Spirit 2.0.9
 
 [English](README.md) | 简体中文
 
-同一拓竹中国区账号下最多可监控八台打印机。总览每页最多四台，上下键跨页选机，短按 OK 查看详情。2.0.8 扩充了简繁体字库，并修复中文任务名以 JSON Unicode 转义传入时的丢字。 [本版更新与下载](https://github.com/ericwubeta/printpet-firmware/releases/tag/v2.0.8)
+同一拓竹中国区账号下最多可监控八台打印机。总览每页最多四台，上下键跨页选机，短按 OK 查看详情。2.0.9 在设置中加入按键音和亮屏时间，并支持多台 AMS HT 独立分页。 [上一公开版](https://github.com/ericwubeta/printpet-firmware/releases/tag/v2.0.8)
 
 本版社区单文件使用[首装进度页](docs/COMMUNITY-INSTALL.md)，刷入后需要重新配网及登录。六位精灵、短语音和大肥鱼终端开机继续可用。
 
@@ -36,7 +36,7 @@ python tools/build_bundle.py --build build --output dist --stock-bootloader STOC
 
 ## 验证范围
 
-2.0.8 的修复候选版已在一台 AI Passport 上验证保留原配置并正常显示真实打印任务「01花盆(10CM)绒毛V02」。主机测试覆盖普通 UTF-8、JSON Unicode 转义和中英混合任务名。 [验证范围和下载校验值](docs/RELEASE_SPIRIT_2.0.8.md)
+2.0.8 的修复候选版已在一台 AI Passport 上验证保留原配置并正常显示真实打印任务「01花盆(10CM)绒毛V02」。2.0.9 的设置和多 HT 显示通过主机验证，正式应用的按键音与音量调节通过实机测试。 [2.0.9 验证范围](docs/RELEASE_SPIRIT_2.0.9.md)
 
 软件、继承代码与媒体的许可范围见 [LICENSING.md](LICENSING.md)。
 

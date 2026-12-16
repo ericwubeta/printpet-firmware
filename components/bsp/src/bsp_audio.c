@@ -8,11 +8,15 @@
 #include "es8311_codec.h"
 #include "driver/i2s_std.h"
 #include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #if CONFIG_PM_ENABLE
 #include "esp_pm.h"
 #endif
 
 static const char *TAG = "bsp_audio";
+
+enum { DMA_DESCRIPTORS = 6, DMA_FRAMES = 240 };
 
 #if CONFIG_PM_ENABLE
 // 播放期间禁止自动 light sleep:I2S 的 DMA 依赖 APB 时钟,CPU 睡下去会让
@@ -31,8 +35,8 @@ static esp_err_t i2s_full_duplex_init(void) {
     i2s_chan_config_t chan = {
         .id = BSP_I2S_PORT,
         .role = I2S_ROLE_MASTER,
-        .dma_desc_num = 6,
-        .dma_frame_num = 240,
+        .dma_desc_num = DMA_DESCRIPTORS,
+        .dma_frame_num = DMA_FRAMES,
         .auto_clear_after_cb = true,
         .auto_clear_before_cb = false,
         .intr_priority = 0,
@@ -170,6 +174,16 @@ esp_err_t bsp_audio_set_format(uint32_t hz, uint8_t bits, uint8_t ch) {
 #endif
     ESP_LOGI(TAG, "codec 打开 %luHz/%ubit/%uch", (unsigned long)hz, bits, ch);
     return ESP_OK;
+}
+
+void bsp_audio_wait_playback(void)
+{
+    if (!s_opened || !s_hz) return;
+    // A write fills a recycled descriptor. Allow its next full ring pass
+    // plus one frame block for the final samples to leave the TX FIFO.
+    uint32_t samples = (DMA_DESCRIPTORS + 1) * DMA_FRAMES;
+    uint32_t wait_ms = (samples * 1000 + s_hz - 1) / s_hz;
+    vTaskDelay(pdMS_TO_TICKS(wait_ms) + 2);  // Round up and cover partial ticks.
 }
 
 esp_err_t bsp_audio_close(void) {

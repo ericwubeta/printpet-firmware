@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented here.
 
+## v2.0.9 — 2026-12-16 (PrintPet Spirit)
+
+- 设置中加入按键音和亮屏时间，保留原有音量、亮度选项。
+- AMS HT 按设备 ID 独立分页，修复多台 HT 及空仓漏显示。
+
+[更新说明](docs/RELEASE_SPIRIT_2.0.9.md)
+
 ## v2.0.8 — 2026-12-12 (PrintPet Spirit)
 
 - 扩充简繁体字库，改善中文打印机昵称和任务名的缺字显示。

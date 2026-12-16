@@ -1,6 +1,6 @@
-# PrintPet Spirit 2.0.8 完整安装／恢复包
+# PrintPet Spirit 2.0.9 完整安装／恢复包
 
-本版扩充简繁体字库，并修复中文任务名以 JSON Unicode 转义传入时的丢字。此 ZIP 使用标准引导程序。 [2.0.7 社区单文件安装说明](https://github.com/ericwubeta/printpet-firmware/blob/v2.0.7/docs/COMMUNITY-INSTALL.md)
+本版加入按键音、按键音量、亮屏时间与多台 AMS HT 显示。更新内容见[发布说明](RELEASE_SPIRIT_2.0.9.md)。此 ZIP 使用标准引导程序。 [2.0.7 社区单文件安装说明](https://github.com/ericwubeta/printpet-firmware/blob/v2.0.7/docs/COMMUNITY-INSTALL.md)
 
 适用：FoloToy AI Passport，ESP32-C3、8MiB Flash、无PSRAM。它是社区固件，不是厂商官方固件。
 
@@ -33,12 +33,12 @@
 
 ## 验证边界
 
-2.0.8 的修复候选版已在一台 AI Passport 上验证保留原配置、连回原打印机，并正常显示真实中文任务名。简繁体、Unicode 转义和中英混合任务名通过主机测试。 [本版 Release 和验证范围](https://github.com/ericwubeta/printpet-firmware/releases/tag/v2.0.8)
+2.0.8 的修复候选版已在一台 AI Passport 上验证保留原配置、连回原打印机，并正常显示真实中文任务名。2.0.9 的基础设置与多 HT 页面通过主机验证。最终应用已刷入一台设备，用户确认按键音及音量调节正常。 [2.0.9 验证范围](RELEASE_SPIRIT_2.0.9.md)
 
 ## 产品区别
 
-Core 提供简洁监控和可选相机预览，Spirit 2.0.8 提供六位精灵、状态动作和语音。两者均为只读监控。根据现有引导和分区选择安装方式。
+Core 提供简洁监控和可选相机预览，Spirit 2.0.9 提供六位精灵、状态动作和语音。两者均为只读监控。根据现有引导和分区选择安装方式。
 
 Spirit 2.0.1沿用此前本地2.2.0六角色功能重新编号，并非退回早期同号实验代码。芙宁娜/胡桃为《原神》/米哈游非官方同人形象；相关声音为AI克隆合成、非商用，原作中文演绎为钱琛/陶典，不暗示官方或演员背书。
 
-对应源码见 [v2.0.8](https://github.com/ericwubeta/printpet-firmware/tree/v2.0.8)。包内附 `LICENSE`、`LICENSING.md`、`LICENSES/MIT.txt` 和 `LICENSES/NotoSansCJK-OFL.txt`，媒体及第三方依赖适用各自条款。
+对应源码见 [Spirit v2.0.9](https://github.com/ericwubeta/printpet-firmware/tree/v2.0.9)。包内附 `LICENSE`、`LICENSING.md`、`LICENSES/MIT.txt` 和 `LICENSES/NotoSansCJK-OFL.txt`，媒体及第三方依赖适用各自条款。

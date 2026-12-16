@@ -22,6 +22,7 @@
 #include "app_printer.h"
 #include "app_spirit_picker.h"
 #include "app_settings.h"
+#include "app_notify.h"
 #include "app_spirit_skins.h"
 #include "app_wifi.h"
 #include "app_mqtt.h"
@@ -124,7 +125,8 @@ static void screen_off_tick(void *arg)
     (void)arg;
     if (!atomic_load_explicit(&s_input_ready, memory_order_acquire) ||
         s_screen_off || s_reconfigure || app_provision_needed()) return;   // 配网页保持亮屏
-    if (esp_timer_get_time() - s_key_us < 30LL * 1000 * 1000) return;
+    unsigned seconds = app_settings_screen_seconds();
+    if (!seconds || esp_timer_get_time() - s_key_us < (int64_t)seconds * 1000000) return;
     bsp_display_backlight(0);
     // 熄屏后停掉 LVGL 的 5ms tick 与全部 lv_timer,CPU 才有连续空闲进入 light sleep。
     bsp_lvgl_set_suspended(true);
@@ -135,7 +137,7 @@ static void screen_off_tick(void *arg)
     if (s_scr_timer) esp_timer_stop(s_scr_timer);
     s_screen_off = true;
     app_reset_diag_note(APP_RESET_DIAG_SCREEN_OFF, usb_serial_jtag_is_connected(), -1, -1);
-    ESP_LOGI(TAG, "空闲 30s,熄屏");
+    ESP_LOGI(TAG, "空闲 %us,熄屏", seconds);
 }
 
 static void screen_off_init(void)
@@ -288,6 +290,7 @@ static void input_tick(lv_timer_t *timer)
 {
     (void)timer;
     if (!atomic_load_explicit(&s_input_ready, memory_order_acquire)) return;
+    app_notify_poll();
     app_input_t input;
     while (xQueueReceive(s_input_queue, &input, 0) == pdTRUE) {
         int previous_page = s_active;
@@ -306,7 +309,10 @@ static void on_key(bsp_btn_t btn, bsp_btn_ev_t ev, void *user)
 {
     (void)user;
     if (!atomic_load_explicit(&s_input_ready, memory_order_acquire)) return;
-    if (screen_off_on_key(btn, ev)) return;
+    bool wake_only = screen_off_on_key(btn, ev);
+    if (ev == BSP_BTN_PRESS && (wake_only || btn == BSP_BTN_OK || !app_settings_handles_key_preview()))
+        app_notify_key();
+    if (wake_only) return;
     if (ev != BSP_BTN_CLICK && ev != BSP_BTN_LONG) return;
     app_input_t input = {.button = btn, .event = ev};
     (void)xQueueSend(s_input_queue, &input, 0);

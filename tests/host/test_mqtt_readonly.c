@@ -425,11 +425,46 @@ static int exercise_job_names(void)
     return failures != 0;
 }
 
+static void merge_ams_fixture(bambu_state_t *state, const char *report, uint64_t now)
+{
+    app_telemetry_merge(state, report, (int)strlen(report), now);
+}
+
+static int exercise_ams_ht(void)
+{
+    bambu_state_t state = {.cloud = BAMBU_CLOUD_ONLINE};
+    merge_ams_fixture(&state,
+        "{\"print\":{\"ams\":{\"ams_exist_bits\":\"31\",\"tray_exist_bits\":\"1000f\",\"tray_now\":\"129\","
+        "\"ams\":[{\"id\":\"0\",\"tray\":[{\"id\":\"0\",\"tray_type\":\"PLA\"}]},"
+        "{\"id\":\"128\",\"temp\":42,\"tray\":[{\"id\":\"0\",\"tray_type\":\"PETG\"}]},"
+        "{\"id\":\"129\",\"tray\":[{\"id\":\"0\"}]}]}}}", 1000);
+    assert(state.ams_count == 3 && state.ams[0].present && state.ht[0].present && state.ht[1].present);
+    assert(state.ht[1].tray.reported && !state.ht[1].tray.is_used && state.ht[1].tray.active);
+    merge_ams_fixture(&state, "{\"print\":{\"ams\":{\"ams\":[{\"id\":129,\"temp\":50,"
+                      "\"tray\":[{\"id\":0,\"tray_type\":\"ABS\",\"remain\":38}]}]}}}", 2000);
+    assert(state.ht[0].temp == 42 && state.ht[0].temp_updated_ms == 1000 && state.ht[1].temp_updated_ms == 2000);
+    assert(state.ht[1].tray.active && state.ht[1].tray.pct_valid && state.ht[1].tray.tray_pct == 38);
+    merge_ams_fixture(&state, "{\"print\":{\"ams\":{\"tray_now\":32768}}}", 2200);
+    assert(state.ht[0].tray.active && !state.ht[1].tray.active);
+    app_telemetry_invalidate(&state);
+    assert(!state.ht[0].tray.active && !state.ht[1].tray.pct_valid);
+    assert(!app_telemetry_fresh(true, state.ht[1].temp_updated_ms, 2300));
+    merge_ams_fixture(&state, "{\"print\":{\"ams\":{\"ams_exist_bits\":\"11\"}}}", 3000);
+    assert(state.ams_count == 2 && state.ht[0].present && !state.ht[1].present);
+    merge_ams_fixture(&state, "{\"print\":{\"ams\":{\"ams_exist_bits\":\"fff\"}}}", 4000);
+    assert(state.ams_count == 12 && state.ams[3].present && state.ht[7].present);
+    merge_ams_fixture(&state, "{\"print\":{\"ams\":{\"ams\":[]}}}", 5000);
+    assert(state.ams_count == 0 && !state.ht[7].present);
+    puts("PASS: dual HT identity, empty presence, partial updates, active tray, freshness and full 12-unit topology");
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     app_mqtt_request_now(0);
     assert(sent == 0);
     if (argc != 2) return 1;
+    if (!strcmp(argv[1], "ams-ht")) return exercise_ams_ht();
     if (!strcmp(argv[1], "job-names")) return exercise_job_names();
     if (!strcmp(argv[1], "start-failure")) return exercise_failed_start();
     int count = atoi(argv[1]);

@@ -386,6 +386,15 @@ void app_telemetry_invalidate(bambu_state_t *st)
             st->ams[i].tray[j].pct_valid = false;
         }
     }
+    st->material_slot_known = st->ams_active = false;
+    for (int i = 0; i < BAMBU_AMS_MAX; i++)
+        for (int j = 0; j < BAMBU_TRAY_MAX; j++) st->ams[i].tray[j].active = false;
+    for (int i = 0; i < BAMBU_HT_MAX; i++) {
+        bambu_ht_t *ht = &st->ht[i];
+        ht->humidity_updated_ms = ht->temp_updated_ms = UINT64_MAX;
+        ht->tray.updated_ms = UINT64_MAX;
+        ht->tray.pct_valid = ht->tray.active = false;
+    }
     st->external_pending_mask = 0;
     for (int i = 0; i < BAMBU_EXTERNAL_MAX; i++) {
         bambu_tray_t *tray = &st->external_trays[i];
@@ -567,74 +576,173 @@ static void merge_external_spools(bambu_state_t *st, const char *pr, int plen, u
         st->external_pending_mask &= (uint8_t)~1u;
 }
 
-static void merge_materials(bambu_state_t *st, const char *pr, int plen, uint64_t now_ms)
+static int material_id(const char *value, const char *end)
 {
-    const char *ve, *v = jpath(pr, plen, "ams.ams_exist_bits", &ve);
-    int bits = v ? jint(v, ve, -1) : -1;
-    // Only an explicit membership bitmap removes a previously learned AMS.
-    if (bits >= 0) {
-        for (int i = 0; i < BAMBU_AMS_MAX; i++) {
-            bambu_ams_t *a = &st->ams[i];
-            if (a->present && !(bits & (1u << a->id))) memset(a, 0, sizeof(*a));
-        }
-        st->ams_updated_ms = now_ms;
+    if (!value || value >= end) return -1;
+    if (*value == '"' && end[-1] == '"') {
+        ++value;
+        --end;
     }
-    for (int i = 0; i < 16; i++) {
-        char path[24]; snprintf(path, sizeof(path), "ams.ams[%d]", i);
-        const char *ae, *au = jpath(pr, plen, path, &ae);
-        if (!au) { snprintf(path, sizeof(path), "ams[%d]", i); au = jpath(pr, plen, path, &ae); }
-        if (!au) break;
-        int alen = (int)(ae - au);
-        v = jpath(au, alen, "id", &ve);
-        int id = v ? jint(v, ve, -1) : -1;
-        if (id < 0 || id > 15 || (bits >= 0 && !(bits & (1u << id)))) continue;
-        // An id-only shell is not evidence of an attached AMS.
-        const char *probe_end;
-        if (!jpath(au, alen, "tray[0]", &probe_end) && !jpath(au, alen, "humidity", &probe_end) && !jpath(au, alen, "humidity_raw", &probe_end) && !jpath(au, alen, "temp", &probe_end)) continue;
-        int slot = -1;
-        for (int a = 0; a < BAMBU_AMS_MAX; a++) if (st->ams[a].present && st->ams[a].id == id) slot = a;
-        if (slot < 0) for (int a = 0; a < BAMBU_AMS_MAX; a++) if (!st->ams[a].present) { slot = a; break; }
-        if (slot < 0) continue;
-        bambu_ams_t *a = &st->ams[slot];
-        if (!a->present) {
-            memset(a, 0, sizeof(*a)); a->humidity = a->humidity_raw = a->temp = -1;
-            a->humidity_updated_ms = a->humidity_raw_updated_ms = a->temp_updated_ms = UINT64_MAX;
-            for (int j = 0; j < BAMBU_TRAY_MAX; j++) { a->tray[j].tray_pct = -1; a->tray[j].updated_ms = UINT64_MAX; }
-        }
-        a->id = (uint8_t)id; a->present = true;
-        v = jpath(au, alen, "humidity", &ve);
-        if (v) { a->humidity = jint(v, ve, -1); a->humidity_updated_ms = now_ms; }
-        v = jpath(au, alen, "humidity_raw", &ve);
-        if (v) { a->humidity_raw = jint(v, ve, -1); a->humidity_raw_updated_ms = now_ms; }
-        v = jpath(au, alen, "temp", &ve);
-        if (v) { a->temp = jint(v, ve, -1); a->temp_updated_ms = now_ms; }
-        for (int j = 0; j < BAMBU_TRAY_MAX; j++) {
-            char tp[16]; snprintf(tp, sizeof(tp), "tray[%d]", j);
-            const char *te, *tr = jpath(au, alen, tp, &te);
-            if (!tr) break;
-            int tlen = (int)(te - tr);
-            v = jpath(tr, tlen, "id", &ve);
-            int tid = v ? jint(v, ve, -1) : -1;
-            if (tid >= 0 && tid < BAMBU_TRAY_MAX) merge_tray(&a->tray[tid], tr, tlen, now_ms);
-        }
-        st->ams_updated_ms = now_ms;
-    }
-    // Compact holes after explicit detach, retaining protocol IDs.
-    int count = 0;
-    for (int a = 0; a < BAMBU_AMS_MAX; a++) if (st->ams[a].present) st->ams[count++] = st->ams[a];
-    for (int a = count; a < BAMBU_AMS_MAX; a++) memset(&st->ams[a], 0, sizeof(st->ams[a]));
-    st->ams_count = count;
-    v = jpath(pr, plen, "ams.tray_now", &ve);
-    if (v) {
-        int active = jint(v, ve, 255); st->ams_active = false;
-        for (int a = 0; a < count; a++) for (int t = 0; t < BAMBU_TRAY_MAX; t++) {
-            st->ams[a].tray[t].active = active == st->ams[a].id * BAMBU_TRAY_MAX + t;
-            if (st->ams[a].tray[t].active) st->ams_active = true;
-        }
-    }
-    merge_external_spools(st, pr, plen, now_ms);
+    uint32_t id;
+    return ju32(value, end, &id) && id <= UINT16_MAX ? (int)id : -1;
 }
 
+static bool material_mask(const char *value, const char *end, uint32_t *mask)
+{
+    if (!value || value >= end) return false;
+    unsigned base = 10;
+    if (*value == '"' && end[-1] == '"') {
+        base = 16;
+        ++value;
+        --end;
+        if (end - value >= 2 && value[0] == '0' && (value[1] == 'x' || value[1] == 'X')) value += 2;
+    }
+    if (value == end) return false;
+    uint32_t number = 0;
+    for (; value < end; ++value) {
+        unsigned digit;
+        if (*value >= '0' && *value <= '9') digit = (unsigned)(*value - '0');
+        else if (base == 16 && (*value | 32) >= 'a' && (*value | 32) <= 'f')
+            digit = (unsigned)((*value | 32) - 'a') + 10;
+        else return false;
+        if (number > (UINT32_MAX - digit) / base) return false;
+        number = number * base + digit;
+    }
+    *mask = number;
+    return true;
+}
+
+static void ams_init(bambu_ams_t *unit, int id)
+{
+    *unit = (bambu_ams_t){.present = true, .id = (uint8_t)id, .humidity = -1, .humidity_raw = -1, .temp = -1,
+        .humidity_updated_ms = UINT64_MAX, .humidity_raw_updated_ms = UINT64_MAX, .temp_updated_ms = UINT64_MAX};
+    for (int i = 0; i < BAMBU_TRAY_MAX; i++) {
+        unit->tray[i].tray_pct = -1;
+        unit->tray[i].updated_ms = UINT64_MAX;
+    }
+}
+
+static void ht_init(bambu_ht_t *unit)
+{
+    *unit = (bambu_ht_t){.present = true, .humidity_raw = -1, .temp = -1,
+        .humidity_updated_ms = UINT64_MAX, .temp_updated_ms = UINT64_MAX,
+        .tray = {.tray_pct = -1, .updated_ms = UINT64_MAX}};
+}
+
+static void material_presence(bambu_state_t *st, uint32_t mask)
+{
+    for (int i = 0; i < BAMBU_AMS_MAX; i++) {
+        if (!bambu_ams_present(mask, i)) memset(&st->ams[i], 0, sizeof(st->ams[i]));
+        else if (!st->ams[i].present) ams_init(&st->ams[i], i);
+    }
+    for (int i = 0; i < BAMBU_HT_MAX; i++) {
+        if (!bambu_ams_present(mask, BAMBU_HT_FIRST_ID + i)) memset(&st->ht[i], 0, sizeof(st->ht[i]));
+        else if (!st->ht[i].present) ht_init(&st->ht[i]);
+    }
+}
+
+static void merge_ams_report(bambu_ams_t *a, int id, const char *unit, int len, uint64_t now)
+{
+    const char *ve;
+    if (!a->present) ams_init(a, id);
+    const char *v = jpath(unit, len, "humidity", &ve);
+    if (v) { a->humidity = jint(v, ve, -1); a->humidity_updated_ms = now; }
+    v = jpath(unit, len, "humidity_raw", &ve);
+    if (v) { a->humidity_raw = jint(v, ve, -1); a->humidity_raw_updated_ms = now; }
+    v = jpath(unit, len, "temp", &ve);
+    if (v) { a->temp = jint(v, ve, -1); a->temp_updated_ms = now; }
+    for (int i = 0; i < BAMBU_TRAY_MAX; i++) {
+        char path[16];
+        snprintf(path, sizeof(path), "tray[%d]", i);
+        const char *end, *tray = jpath(unit, len, path, &end);
+        if (!tray || *tray != '{') break;
+        v = jpath(tray, (int)(end - tray), "id", &ve);
+        int tray_id = v ? material_id(v, ve) : i;
+        if (tray_id >= 0 && tray_id < BAMBU_TRAY_MAX)
+            merge_tray(&a->tray[tray_id], tray, (int)(end - tray), now);
+    }
+}
+
+static void merge_ht_report(bambu_ht_t *ht, const char *unit, int len, uint64_t now)
+{
+    const char *ve;
+    if (!ht->present) ht_init(ht);
+    const char *v = jpath(unit, len, "humidity_raw", &ve);
+    if (v) { ht->humidity_raw = jint(v, ve, -1); ht->humidity_updated_ms = now; }
+    v = jpath(unit, len, "temp", &ve);
+    if (v) { ht->temp = jint(v, ve, -1); ht->temp_updated_ms = now; }
+    const char *tray = jpath(unit, len, "tray[0]", &ve);
+    if (tray && *tray == '{') merge_tray(&ht->tray, tray, (int)(ve - tray), now);
+}
+
+static void merge_materials(bambu_state_t *st, const char *pr, int plen, uint64_t now)
+{
+    const char *ve = NULL;
+    const char *v = jpath(pr, plen, "ams.ams_exist_bits", &ve);
+    uint32_t mask = 0;
+    bool has_mask = material_mask(v, ve, &mask);
+    if (has_mask) material_presence(st, mask);
+    const char *end = NULL;
+    const char *array = jpath(pr, plen, "ams.ams", &end);
+    if (!array) array = jpath(pr, plen, "ams", &end);
+    if (array && *array == '[' && end[-1] == ']') {
+        const char *unit = jskip_ws(array + 1, end);
+        if (!has_mask && *unit == ']') material_presence(st, 0);
+        for (int i = 0; unit < end && *unit != ']'; i++) {
+            const char *next = jskip_value(unit, end);
+            if (next <= unit) break;
+            int len = (int)(next - unit);
+            if (*unit == '{') {
+                v = jpath(unit, len, "id", &ve);
+                int id = v ? material_id(v, ve) : i;
+                bool evidence = has_mask ? bambu_ams_present(mask, id) :
+                    jpath(unit, len, "tray[0]", &ve) || jpath(unit, len, "humidity", &ve) ||
+                    jpath(unit, len, "humidity_raw", &ve) || jpath(unit, len, "temp", &ve);
+                if (evidence) {
+                    int index = bambu_ht_index(id);
+                    if (index >= 0) merge_ht_report(&st->ht[index], unit, len, now);
+                    else if (id >= 0 && id < BAMBU_AMS_MAX) merge_ams_report(&st->ams[id], id, unit, len, now);
+                }
+            }
+            unit = jskip_ws(next, end);
+            if (unit >= end || *unit != ',') break;
+            unit = jskip_ws(unit + 1, end);
+        }
+    }
+    if (has_mask || array) st->ams_updated_ms = now;
+    v = jpath(pr, plen, "ams.tray_exist_bits", &ve);
+    uint32_t trays;
+    if (material_mask(v, ve, &trays)) {
+        const bambu_tray_t empty = {.tray_pct = -1, .reported = true, .updated_ms = now};
+        for (int i = 0; i < BAMBU_AMS_MAX; i++)
+            for (int j = 0; st->ams[i].present && j < BAMBU_TRAY_MAX; j++)
+                if (!(trays & (1u << (4 * i + j)))) st->ams[i].tray[j] = empty;
+        for (int i = 0; i < BAMBU_HT_MAX; i++)
+            if (st->ht[i].present && !(trays & (1u << (16 + i)))) st->ht[i].tray = empty;
+    }
+    v = jpath(pr, plen, "ams.tray_now", &ve);
+    if (v) {
+        int active = material_id(v, ve);
+        st->material_slot_known = active >= 0;
+        if (st->material_slot_known) st->material_slot_now = (uint16_t)active;
+    }
+    int selected = st->material_slot_known ? st->material_slot_now : -1;
+    st->ams_count = 0;
+    st->ams_active = false;
+    for (int i = 0; i < BAMBU_AMS_MAX; i++) {
+        st->ams_count += st->ams[i].present;
+        for (int j = 0; j < BAMBU_TRAY_MAX; j++) {
+            st->ams[i].tray[j].active = st->ams[i].present && selected == i * BAMBU_TRAY_MAX + j;
+            st->ams_active |= st->ams[i].tray[j].active;
+        }
+    }
+    for (int i = 0; i < BAMBU_HT_MAX; i++) {
+        st->ams_count += st->ht[i].present;
+        st->ht[i].tray.active = st->ht[i].present && bambu_ht_active(selected, i);
+        st->ams_active |= st->ht[i].tray.active;
+    }
+    merge_external_spools(st, pr, plen, now);
+}
 
 static bool complete_json(const char *data, int len)
 {

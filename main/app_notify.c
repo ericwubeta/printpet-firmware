@@ -16,6 +16,7 @@
 #include <stdint.h>
 
 static atomic_uint s_busy;
+static atomic_bool s_key_pending;
 static atomic_uint s_pending[CFG_MACHINE_MAX];
 static atomic_uint s_epoch[CFG_MACHINE_MAX];
 static unsigned s_cursor;
@@ -98,10 +99,38 @@ static unsigned take_next(void)
 
 static void play_clip(const spirit_voice_clip_t *clip, unsigned request, unsigned epoch);
 
+static void play_key(void)
+{
+    unsigned volume = app_settings_key_volume();
+    if (!volume || bsp_audio_set_format(16000, 16, 1) != ESP_OK) return;
+    bsp_audio_set_volume((uint8_t)volume);
+    enum { DURATION = 720, FADE = 64 };
+    static const int16_t wave[] = {0, 12539, 23169, 30272, 32767, 30272, 23169, 12539, 0, -12539, -23169, -30272, -32767, -30272, -23169, -12539};
+    int16_t samples[256];
+    for (unsigned start = 0; start < DURATION;) {
+        unsigned count = DURATION - start;
+        if (count > sizeof(samples) / sizeof(*samples)) count = sizeof(samples) / sizeof(*samples);
+        for (unsigned i = 0; i < count; ++i) {
+            unsigned at = start + i;
+            unsigned envelope = at < DURATION - at ? at : DURATION - at;
+            if (envelope > FADE) envelope = FADE;
+            samples[i] = (int16_t)((int32_t)wave[at & 15] * (int)envelope / FADE);
+        }
+        if (bsp_audio_write(samples, count * sizeof(samples[0])) != ESP_OK) {
+            ESP_LOGW("spirit_voice", "Key tone PCM write failed");
+            break;
+        }
+        start += count;
+    }
+    bsp_audio_wait_playback();
+    bsp_audio_close();
+}
+
 static void speech_worker(void *argument)
 {
-    (void)argument;
+    bool key = argument != NULL;
     ulTaskNotifyTake(pdTRUE,portMAX_DELAY);
+    if (key && !pending_priority() && app_settings_key_sound()) play_key();
     for (;;) {
         unsigned request=take_next();
         if(!request) break;
@@ -153,15 +182,22 @@ static void play_clip(const spirit_voice_clip_t *clip, unsigned request, unsigne
 
 void app_notify_init(void) { } // No permanently reserved8KiB idle task.
 
+void app_notify_key(void)
+{
+    if (app_settings_key_sound() && app_settings_key_volume() && !atomic_load(&s_busy))
+        atomic_store(&s_key_pending, true);
+}
+
 void app_notify_poll(void)
 {
-    if(!pending_priority() || app_spirit_bindings_busy()) return;
+    bool key = atomic_exchange(&s_key_pending, false);
+    if ((!pending_priority() && !key) || app_spirit_bindings_busy()) return;
     if(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) < 8192 ||
        heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) < 12288) return;
     unsigned expected=0;
     if(!atomic_compare_exchange_strong(&s_busy,&expected,1)) return;
     TaskHandle_t task=NULL;
-    if(xTaskCreate(speech_worker,"spirit_voice",8192,NULL,3,&task)!=pdPASS) {
+    if(xTaskCreate(speech_worker,"spirit_voice",8192,key ? &s_key_pending : NULL,3,&task)!=pdPASS) {
         atomic_store(&s_busy,0); return;
     }
     xTaskNotifyGive(task);
