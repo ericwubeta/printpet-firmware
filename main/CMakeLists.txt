@@ -5,6 +5,7 @@ idf_component_register(
          "app_wifi.c"
          "app_wifi_menu.c"
          "app_mqtt.c"
+         "bambu_cloud.c"
          "app_notify.c"
          "app_notify_transition.c"
          "app_screen_policy.c"
@@ -56,4 +57,9 @@ option(NOTIFY_TRANSITION_SELFTEST "Test notification transitions at boot without
 if(NOTIFY_TRANSITION_SELFTEST)
     target_sources(${COMPONENT_LIB} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../tools/notify_transition_selftest.c")
     target_compile_definitions(${COMPONENT_LIB} PRIVATE NOTIFY_TRANSITION_SELFTEST=1)
+endif()
+
+option(PRINTPET_ENGLISH "Build the English interface with Global as the setup default" OFF)
+if(PRINTPET_ENGLISH)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE PRINTPET_ENGLISH=1)
 endif()

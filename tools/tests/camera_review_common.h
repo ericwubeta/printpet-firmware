@@ -1,3 +1,4 @@
+#include "printpet_text.h"
 #include <assert.h>
 #include <stdbool.h>
 #include <stdint.h>

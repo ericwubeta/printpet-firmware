@@ -1,4 +1,5 @@
 // main/app_wifi.c —— WiFi STA 连接 + SNTP 对时(中国 NTP 源)。
+#include "printpet_text.h"
 #include "app_wifi.h"
 #include "app_wifi_station.h"
 
@@ -49,7 +50,7 @@ static void connect_current(void)
     app_wifi_station_config(&wc, s_ssid[s_cur], s_pass[s_cur]);
     esp_wifi_set_config(WIFI_IF_STA, &wc);
     esp_wifi_connect();
-    ESP_LOGI(TAG, "连接 [%d/%d] %s ...", s_cur + 1, s_nets, s_ssid[s_cur]);
+    ESP_LOGI(TAG, PP_TEXT("连接 [%d/%d] %s ...", "Connecting to [%d/%d] %s ..."), s_cur + 1, s_nets, s_ssid[s_cur]);
 }
 
 // 阻塞扫描,在已知网络里挑信号最强的一个(周围没有已知网络则按存档顺序试)。
@@ -60,7 +61,7 @@ static void pick_best_network(void)
 
     wifi_scan_config_t sc = { 0 };
     if (esp_wifi_scan_start(&sc, true) != ESP_OK) {
-        ESP_LOGW(TAG, "扫描失败,按存档顺序连接");
+        ESP_LOGW(TAG, PP_TEXT("扫描失败,按存档顺序连接", "Scan failed. Trying saved networks in order."));
         s_cur = 0;
         return;
     }
@@ -83,20 +84,20 @@ static void pick_best_network(void)
     }
     s_cur = (best >= 0) ? best : 0;
     if (best >= 0)
-        ESP_LOGI(TAG, "扫描到 %d 个已知网络,选 %s(%d dBm)", s_nets, s_ssid[s_cur], best_rssi);
+        ESP_LOGI(TAG, PP_TEXT("扫描到 %d 个已知网络,选 %s(%d dBm)", "Found %d saved networks. Trying %s (%d dBm)."), s_nets, s_ssid[s_cur], best_rssi);
     else
-        ESP_LOGW(TAG, "扫描未见任何已存网络(可能隐藏),按存档顺序连接");
+        ESP_LOGW(TAG, PP_TEXT("扫描未见任何已存网络(可能隐藏),按存档顺序连接", "No saved networks in scan. Trying them in order."));
 }
 
 static void on_ip(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
     ip_event_got_ip_t *e = (ip_event_got_ip_t *)data;
-    ESP_LOGI(TAG, "拿到 IP " IPSTR, IP2STR(&e->ip_info.ip));
+    ESP_LOGI(TAG, PP_TEXT("拿到 IP ", "IP address ") IPSTR, IP2STR(&e->ip_info.ip));
     xEventGroupSetBits(s_ev, EV_IP);
     s_fail = 0;   // 连上即清零,下次断开从头算
     wifi_ap_record_t ap;
     if (esp_wifi_sta_get_ap_info(&ap) == ESP_OK)
-        ESP_LOGI(TAG, "WiFi 信号=%d dBm,信道=%u", ap.rssi, (unsigned)ap.primary);
+        ESP_LOGI(TAG, PP_TEXT("WiFi 信号=%d dBm,信道=%u", "Wi-Fi signal=%d dBm, channel=%u"), ap.rssi, (unsigned)ap.primary);
 
     // 首次拿到 IP 后再启动 SNTP,避免无网空转
     static bool sntp_started;
@@ -104,7 +105,7 @@ static void on_ip(void *arg, esp_event_base_t base, int32_t id, void *data)
         sntp_started = true;
         esp_sntp_config_t cfg = ESP_NETIF_SNTP_DEFAULT_CONFIG("ntp1.aliyun.com");
         esp_netif_sntp_init(&cfg);
-        ESP_LOGI(TAG, "SNTP 启动(时区 CST-8)");
+        ESP_LOGI(TAG, PP_TEXT("SNTP 启动(时区 CST-8)", "Starting time sync (China Standard Time)"));
     }
 }
 
@@ -114,28 +115,28 @@ static void on_disconnect(void *arg, esp_event_base_t base, int32_t id, void *da
     xEventGroupClearBits(s_ev, EV_IP);
     // 配网页正在立即切 WiFi:这次断开是页面主动触发的,让页面自己连新网络
     if (s_pause_until_us && esp_timer_get_time() < s_pause_until_us) {
-        ESP_LOGI(TAG, "配网切网中,跳过自动重连");
+        ESP_LOGI(TAG, PP_TEXT("配网切网中,跳过自动重连", "Setup is switching Wi-Fi. Pausing automatic reconnect."));
         return;
     }
     // 手动切网:这次断开是切换动作触发的,直接连新目标,不计失败、不轮换
     if (s_manual_switch) {
         s_manual_switch = false;
-        ESP_LOGI(TAG, "手动切换 → %s", s_ssid[s_cur]);
+        ESP_LOGI(TAG, PP_TEXT("手动切换 → %s", "Selected network: %s"), s_ssid[s_cur]);
         connect_current();
         return;
     }
-    if (event) ESP_LOGW(TAG, "WiFi 连接中断: reason=%u rssi=%d", (unsigned)event->reason, event->rssi);
+    if (event) ESP_LOGW(TAG, PP_TEXT("WiFi 连接中断: reason=%u rssi=%d", "Wi-Fi lost: reason=%u rssi=%d"), (unsigned)event->reason, event->rssi);
     s_fail++;
     // 单组:无限原地重连(与旧行为一致)。
     // 多组:同一组连败 3 次换下一组 —— 走到没去过的地方,自动切换到在场的网络。
     if (s_nets > 1 && s_fail >= 3) {
         s_fail = 0;
         s_cur = (s_cur + 1) % s_nets;
-        ESP_LOGW(TAG, "%s 连接失败,换下一组网络", s_ssid[(s_cur + s_nets - 1) % s_nets]);
+        ESP_LOGW(TAG, PP_TEXT("%s 连接失败,换下一组网络", "Could not connect to %s. Trying next network."), s_ssid[(s_cur + s_nets - 1) % s_nets]);
         connect_current();
         return;
     }
-    ESP_LOGW(TAG, "WiFi 断开,自动重连(%d/%d)", s_fail, s_nets > 1 ? 3 : 0);
+    ESP_LOGW(TAG, PP_TEXT("WiFi 断开,自动重连(%d/%d)", "Wi-Fi lost. Reconnecting (%d/%d)."), s_fail, s_nets > 1 ? 3 : 0);
     esp_wifi_connect();
 }
 
@@ -165,8 +166,8 @@ void app_wifi_start(void)
         s_nets = 1;
     }
     if (s_nets == 0) {
-        ESP_LOGW(TAG, "NVS 与 secrets.h 都没有 WiFi 配置,跳过联网。"
-                      "长按确定进菜单选'配网',或改 secrets.h 重编。");
+        ESP_LOGW(TAG, PP_TEXT("NVS 与 secrets.h 都没有 WiFi 配置,跳过联网。", "No saved Wi-Fi. Skipping connection.")
+                      PP_TEXT("长按确定进菜单选'配网',或改 secrets.h 重编。", "Hold OK and choose Setup to join Wi-Fi."));
         return;
     }
 

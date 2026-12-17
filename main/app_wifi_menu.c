@@ -1,5 +1,6 @@
 // main/app_wifi_menu.c —— 设备端手动切网:列出已保存的 WiFi,上下选择,OK 切换。
 // 长按 OK 返回菜单由 main.c 统一处理(这里不拦截)。
+#include "printpet_text.h"
 #include "app_wifi_menu.h"
 
 #include <stdio.h>
@@ -66,7 +67,7 @@ static void poll_cb(lv_timer_t *t)
     s_poll_n++;
     const char *cur = app_wifi_current_ssid();
     if (cur && strcmp(cur, s_target) == 0) {
-        lv_label_set_text(s_status, "已切换");
+        lv_label_set_text(s_status, PP_TEXT("已切换", "Connected"));
         lv_obj_set_style_text_color(s_status, lv_color_hex(C_GREEN_L), 0);
         refresh();
         lv_timer_delete(t);
@@ -74,7 +75,7 @@ static void poll_cb(lv_timer_t *t)
         return;
     }
     if (s_poll_n >= 30) {
-        lv_label_set_text(s_status, "切换失败:密码或信号问题");
+        lv_label_set_text(s_status, PP_TEXT("切换失败:密码或信号问题", "Couldn't connect. Check Wi-Fi."));
         lv_obj_set_style_text_color(s_status, lv_color_hex(C_RED), 0);
         lv_timer_delete(t);
         s_poll = NULL;
@@ -87,12 +88,12 @@ static void do_switch(void)
     if (!target) return;
     if (!app_wifi_switch_to(s_sel)) return;
     strlcpy(s_target, target, sizeof(s_target));
-    lv_label_set_text(s_status, "切换中…");
+    lv_label_set_text(s_status, PP_TEXT("切换中…", "Connecting…"));
     lv_obj_set_style_text_color(s_status, lv_color_hex(C_DIM), 0);
     s_poll_n = 0;
     if (s_poll) lv_timer_reset(s_poll);
     else        s_poll = lv_timer_create(poll_cb, 500, NULL);
-    ESP_LOGI(TAG, "手动切换到 [%d] %s", s_sel, target);
+    ESP_LOGI(TAG, PP_TEXT("手动切换到 [%d] %s", "Switching to [%d] %s"), s_sel, target);
 }
 
 void app_wifi_menu_enter(void)
@@ -109,7 +110,7 @@ void app_wifi_menu_enter(void)
     lv_obj_set_style_pad_all(s_scr, 0, 0);
 
     lv_obj_t *title = mk_label(s_scr, &font_zh20, C_GREEN_L);
-    lv_label_set_text(title, "切换 WiFi");
+    lv_label_set_text(title, PP_TEXT("切换 WiFi", "Wi-Fi Networks"));
     lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 8);
 
     lv_obj_t *sep = lv_obj_create(s_scr);
@@ -121,12 +122,12 @@ void app_wifi_menu_enter(void)
     lv_obj_set_style_radius(sep, 0, 0);
 
     lv_obj_t *hint = mk_label(s_scr, &font_zh14, C_DIM);
-    lv_label_set_text(hint, "上下选择 · OK 切换");
+    lv_label_set_text(hint, PP_TEXT("上下选择 · OK 切换", "Up/Down · OK Connect"));
     lv_obj_align(hint, LV_ALIGN_TOP_MID, 0, 42);
 
     if (s_count == 0) {
         lv_obj_t *empty = mk_label(s_scr, &font_zh14, C_DIM);
-        lv_label_set_text(empty, "没有已保存的 WiFi\n请先进配网页添加");
+        lv_label_set_text(empty, PP_TEXT("没有已保存的 WiFi\n请先进配网页添加", "No saved networks.\nAdd one in Setup."));
         lv_obj_set_style_text_align(empty, LV_TEXT_ALIGN_CENTER, 0);
         lv_obj_align(empty, LV_ALIGN_TOP_MID, 0, 110);
     }
@@ -150,7 +151,7 @@ void app_wifi_menu_enter(void)
         lv_obj_align(nm, LV_ALIGN_LEFT_MID, 10, 0);
 
         s_marks[i] = mk_label(row, &font_zh14, C_GREEN_L);
-        lv_label_set_text(s_marks[i], "当前");
+        lv_label_set_text(s_marks[i], PP_TEXT("当前", "Active"));
         lv_obj_align(s_marks[i], LV_ALIGN_RIGHT_MID, -10, 0);
         lv_obj_add_flag(s_marks[i], LV_OBJ_FLAG_HIDDEN);
     }
@@ -160,12 +161,12 @@ void app_wifi_menu_enter(void)
     lv_obj_align(s_status, LV_ALIGN_TOP_MID, 0, 226);
 
     lv_obj_t *foot = mk_label(s_scr, &font_zh14, 0x445262);
-    lv_label_set_text(foot, "长按 OK 返回菜单");
+    lv_label_set_text(foot, PP_TEXT("长按 OK 返回菜单", "Hold OK for menu"));
     lv_obj_align(foot, LV_ALIGN_TOP_MID, 0, 252);
 
     refresh();
     lv_screen_load(s_scr);
-    ESP_LOGI(TAG, "切网页打开: 已存 %d 组", s_count);
+    ESP_LOGI(TAG, PP_TEXT("切网页打开: 已存 %d 组", "Wi-Fi menu opened (%d saved)"), s_count);
 }
 
 void app_wifi_menu_exit(void)

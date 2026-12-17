@@ -14,6 +14,7 @@
 #include <string.h>
 
 static int machine_count;
+static device_config_t global_account;
 static bool sparse_roster;
 static unsigned sent;
 static unsigned subscriptions;
@@ -65,6 +66,10 @@ esp_err_t esp_timer_stop(esp_timer_handle_t timer)
 
 bool config_load_printers(device_config_t *config)
 {
+    if (global_account.bambu_region == BAMBU_REGION_GLOBAL) {
+        *config = global_account;
+        return true;
+    }
     memset(config, 0, sizeof(*config));
     strcpy(config->bambu_uid, "123");
     strcpy(config->bambu_token, "host-fixture-token");
@@ -81,6 +86,9 @@ esp_mqtt_client_handle_t esp_mqtt_client_init(const esp_mqtt_client_config_t *co
     client_initializations++;
     assert(config->broker.address.transport == MQTT_TRANSPORT_OVER_SSL);
     assert(config->broker.address.port == 8883);
+    const char *expected_host = global_account.bambu_region == BAMBU_REGION_GLOBAL
+                              ? "us.mqtt.bambulab.com" : "cn.mqtt.bambulab.com";
+    assert(!strcmp(config->broker.address.hostname, expected_host));
     assert(!strcmp(config->credentials.username, "u_123"));
     assert(!strcmp(config->credentials.client_id, "bbl_020000000001123456"));
     tls_fragment_configured = false;
@@ -439,8 +447,91 @@ static int exercise_x2d_dual_ht(void)
     return 0;
 }
 
-int main(void)
+static unsigned cloud_steps;
+
+static int mock_cloud(bambu_region_t region, const char *path, const char *body,
+                      const char *token, char *reply, int capacity)
 {
+    assert(region == BAMBU_REGION_GLOBAL);
+    const bambu_cloud_region_config_t *cloud = bambu_cloud_for_region(region);
+    assert(!strcmp(cloud->api_base, "https://api.bambulab.com/v1"));
+    assert(!strcmp(cloud->api_host, "api.bambulab.com"));
+    const char *result;
+    switch (cloud_steps++) {
+    case 0:
+        assert(!strcmp(path, "/user-service/user/sendemail/code") && !token);
+        assert(!strcmp(body, "{\"email\":\"printer+studio@example.test\",\"type\":\"codeLogin\"}"));
+        result = "{\"success\":true}";
+        break;
+    case 1:
+        assert(!strcmp(path, "/user-service/user/login") && !token);
+        assert(!strcmp(body, "{\"account\":\"printer+studio@example.test\",\"code\":\"101010\"}"));
+        result = "{\"data\":{\"accessToken\":\"host-fixture-token\",\"uid\":123}}";
+        break;
+    case 2:
+        assert(!strcmp(path, "/iot-service/api/user/bind") && !body);
+        assert(!strcmp(token, "host-fixture-token"));
+        result = "{\"devices\":[{\"dev_id\":\"CORE-HOST-1\",\"name\":\"Studio Printer\"}]}";
+        break;
+    default:
+        assert(false);
+        return -1;
+    }
+    assert((int)strlen(result) < capacity);
+    strcpy(reply, result);
+    return 200;
+}
+
+static void configure_global_fixture(void)
+{
+    char reply[160];
+    const char *email = "printer+studio@example.test";
+    assert(bambu_region_parse("other") == BAMBU_REGION_UNSET);
+    assert(bambu_region_effective(0, true, BAMBU_REGION_GLOBAL) == BAMBU_REGION_CHINA);
+    assert(bambu_region_effective(0, false, BAMBU_REGION_GLOBAL) == BAMBU_REGION_GLOBAL);
+    assert(bambu_region_effective(0, false, BAMBU_REGION_CHINA) == BAMBU_REGION_CHINA);
+    assert(!strcmp(bambu_cloud_for_region(BAMBU_REGION_CHINA)->code_path, "/user-service/user/sendsmscode"));
+    assert(bambu_cloud_account_valid(BAMBU_REGION_CHINA, "13800000000"));
+    assert(bambu_cloud_send_code(mock_cloud, BAMBU_REGION_CHINA, email, reply, sizeof(reply)) == -1);
+    assert(bambu_cloud_send_code(mock_cloud, BAMBU_REGION_GLOBAL, "printer@example", reply, sizeof(reply)) == -1);
+    assert(bambu_cloud_login(mock_cloud, BAMBU_REGION_GLOBAL, email, "invalid", reply, sizeof(reply)) == -1);
+    assert(bambu_cloud_read_printers(mock_cloud, BAMBU_REGION_GLOBAL, "token\n", reply, sizeof(reply)) == -1);
+    assert(cloud_steps == 0);
+    assert(bambu_cloud_send_code(mock_cloud, BAMBU_REGION_GLOBAL, email, reply, sizeof(reply)) == 200);
+    assert(bambu_cloud_login(mock_cloud, BAMBU_REGION_GLOBAL, email, "101010", reply, sizeof(reply)) == 200);
+    cJSON *login = cJSON_Parse(reply);
+    assert(login);
+    const cJSON *data = cJSON_GetObjectItemCaseSensitive(login, "data");
+    const cJSON *uid = cJSON_GetObjectItemCaseSensitive(data, "uid");
+    const cJSON *token = cJSON_GetObjectItemCaseSensitive(data, "accessToken");
+    assert(cJSON_IsNumber(uid) && cJSON_IsString(token));
+    memset(&global_account, 0, sizeof(global_account));
+    global_account.bambu_region = BAMBU_REGION_GLOBAL;
+    snprintf(global_account.bambu_uid, sizeof(global_account.bambu_uid), "%d", uid->valueint);
+    strcpy(global_account.bambu_token, token->valuestring);
+    cJSON_Delete(login);
+    assert(bambu_cloud_read_printers(mock_cloud, BAMBU_REGION_GLOBAL, global_account.bambu_token,
+                                     reply, sizeof(reply)) == 200);
+    cJSON *list = cJSON_Parse(reply);
+    assert(list && cloud_steps == 3);
+    const cJSON *printer = cJSON_GetArrayItem(cJSON_GetObjectItemCaseSensitive(list, "devices"), 0);
+    const cJSON *serial = cJSON_GetObjectItemCaseSensitive(printer, "dev_id");
+    const cJSON *name = cJSON_GetObjectItemCaseSensitive(printer, "name");
+    assert(cJSON_IsString(serial) && cJSON_IsString(name));
+    strcpy(global_account.bambu_sn[0], serial->valuestring);
+    strcpy(global_account.bambu_name[0], name->valuestring);
+    cJSON_Delete(list);
+}
+
+int main(int argc, char **argv)
+{
+    if (argc == 2 && !strcmp(argv[1], "global")) {
+        configure_global_fixture();
+        exercise(1);
+        assert(subscriptions == 2 && !strcmp(app_mqtt_sn(0), "CORE-HOST-1"));
+        puts("PASS: Global verification code, sign-in, printer list and MQTT report subscription");
+        return 0;
+    }
     app_mqtt_request_now(0);
     assert(sent == 0);
     for (int count = 1; count <= BAMBU_MACHINE_MAX; count++) exercise(count);

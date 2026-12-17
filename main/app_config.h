@@ -6,6 +6,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "bambu_cloud.h"
 
 #define CFG_NVS_NS "aipass"          // NVS 命名空间
 #define CFG_MACHINE_MAX 8            // 同账号最多 8 台打印机
@@ -15,8 +16,10 @@
 typedef struct {
     char wifi_ssid[CFG_WIFI_MAX][33];
     char wifi_pass[CFG_WIFI_MAX][65];
+    // Keep the byte-only cloud profile at the end for NVS key bambu_acct_v1.
+    uint8_t bambu_region;
     char bambu_uid[33];     // u_<USER_ID>
-    char bambu_token[257];  // accessToken(较长)
+    char bambu_token[BAMBU_TOKEN_CAP];  // accessToken(较长)
     char bambu_sn[CFG_MACHINE_MAX][33];   // 各打印机序列号(非空 = 有效)
     char bambu_name[CFG_MACHINE_MAX][17]; // 自定义名称(可空,空则显示"N号机")
 } device_config_t;
@@ -29,8 +32,10 @@ bool config_load(device_config_t *cfg);
 // only when every NVS printer slot is empty. Does not write or migrate NVS.
 bool config_load_printers(device_config_t *cfg);
 
-// 写回完整配置(配网成功后调用)。返回是否全部写入成功。
-bool config_save(const device_config_t *cfg);
+// Wi-Fi changes leave the saved cloud profile alone.
+bool config_save_wifi(const device_config_t *cfg);
+// Commit the region, credentials and roster in one NVS value.
+bool config_save_account(const device_config_t *cfg);
 
 // 有效机器数(统计非空 SN 槽)。
 int config_machine_count(const device_config_t *cfg);

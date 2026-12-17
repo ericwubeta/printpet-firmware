@@ -1,3 +1,4 @@
+#include "printpet_text.h"
 #include "app_update_menu.h"
 #include "app_update.h"
 #include "font_zh.h"
@@ -16,30 +17,30 @@ static void refresh(lv_timer_t *timer)
 
     const char *status = "";
     bool newer = false;
-    lv_label_set_text(s_latest, "官网版本 --");
+    lv_label_set_text(s_latest, PP_TEXT("官网版本 --", "Latest version --"));
     switch (result.state) {
         case APP_UPDATE_MANUAL_READY:
             break;
         case APP_UPDATE_MANUAL_CHECKING:
-            status = "正在检查…";
+            status = PP_TEXT("正在检查…", "Checking…");
             break;
         case APP_UPDATE_MANUAL_OFFLINE:
-            status = "请先连接 WiFi";
+            status = PP_TEXT("请先连接 WiFi", "Connect to Wi-Fi first");
             break;
         case APP_UPDATE_MANUAL_CLOCK:
-            status = "正在校时，请稍后再试";
+            status = PP_TEXT("正在校时，请稍后再试", "Syncing clock. Try again.");
             break;
         case APP_UPDATE_MANUAL_FAILED:
-            status = "检查失败";
+            status = PP_TEXT("检查失败", "Check failed");
             break;
         case APP_UPDATE_MANUAL_COMPLETE: {
             char version[APP_UPDATE_VERSION_LEN];
             app_update_format_version(result.latest, version);
-            lv_label_set_text_fmt(s_latest, "官网版本 v%s", version);
+            lv_label_set_text_fmt(s_latest, PP_TEXT("官网版本 v%s", "Latest version v%s"), version);
             uint32_t installed = app_update_parse_version(FW_VERSION);
             newer = result.latest > installed;
-            status = newer ? "发现新版本" :
-                     result.latest == installed ? "已是最新版" : "无需更新";
+            status = newer ? PP_TEXT("发现新版本", "Update available") :
+                     result.latest == installed ? PP_TEXT("已是最新版", "Up to date") : PP_TEXT("无需更新", "Up to date");
             break;
         }
     }
@@ -53,11 +54,11 @@ void app_update_menu_enter(void)
 {
     if (s_screen) return;
     s_rendered = (app_update_manual_result_t){0};
-    s_screen = ui_pixel_screen_create("检查更新");
+    s_screen = ui_pixel_screen_create(PP_TEXT("检查更新", "Check updates"));
     lv_obj_t *panel = ui_pixel_panel_create(s_screen, 17, 70, 202, 142, UI_PAPER);
-    lv_obj_t *current = ui_pixel_label(panel, "当前版本 v" FW_VERSION, &font_zh14, UI_INK);
+    lv_obj_t *current = ui_pixel_label(panel, PP_TEXT("当前版本 v", "Installed v") FW_VERSION, &font_zh14, UI_INK);
     lv_obj_set_pos(current, 5, 5);
-    s_latest = ui_pixel_label(panel, "官网版本 --", &font_zh14, UI_INK);
+    s_latest = ui_pixel_label(panel, PP_TEXT("官网版本 --", "Latest version --"), &font_zh14, UI_INK);
     lv_obj_set_pos(s_latest, 5, 33);
     s_status = ui_pixel_label(panel, "", &font_zh14, UI_INK);
     lv_obj_set_width(s_status, 170);
@@ -66,7 +67,7 @@ void app_update_menu_enter(void)
     lv_obj_set_pos(s_site, 5, 93);
     lv_obj_add_flag(s_site, LV_OBJ_FLAG_HIDDEN);
 
-    lv_obj_t *hint = ui_pixel_label(s_screen, "OK 重新检查  长按 OK 返回", &font_zh14, UI_INK);
+    lv_obj_t *hint = ui_pixel_label(s_screen, PP_TEXT("OK 重新检查  长按 OK 返回", "OK Check again · Hold OK Back"), &font_zh14, UI_INK);
     lv_obj_align(hint, LV_ALIGN_TOP_MID, 0, 241);
     lv_screen_load(s_screen);
 

@@ -5,6 +5,7 @@
 //   上/下 短按   打印机页=切换只读页面(进度/相机/温度/AMS/设备)
 //   确定  短按   打印机页=立即刷新
 //   确定  长按   返回菜单(单页,再按确定回到打印机页)
+#include "printpet_text.h"
 #include "bsp_i2c.h"
 #include "bsp_display.h"
 #include "bsp_button.h"
@@ -72,7 +73,7 @@ static void usb_guard_cb(void *arg)
     if (usb_serial_jtag_is_connected()) return;      // 还连着 USB,继续禁止 light sleep
     if (s_usb_lock) esp_pm_lock_release(s_usb_lock); // 已断线:放锁,自动 light sleep 生效
     if (s_usb_timer) esp_timer_stop(s_usb_timer);    // 断线后没必要再复查
-    ESP_LOGI(TAG, "USB 已断开,允许 light sleep");
+    ESP_LOGI(TAG, PP_TEXT("USB 已断开,允许 light sleep", "USB disconnected. Light sleep enabled."));
 }
 
 // 自动 light sleep + DFS(160↔80MHz)。
@@ -86,10 +87,10 @@ static void pm_init(void)
     };
     esp_err_t e = esp_pm_configure(&cfg);
     if (e != ESP_OK) {
-        ESP_LOGW(TAG, "esp_pm_configure 失败: %s", esp_err_to_name(e));
+        ESP_LOGW(TAG, PP_TEXT("esp_pm_configure 失败: %s", "esp_pm_configure failed: %s"), esp_err_to_name(e));
         return;
     }
-    ESP_LOGI(TAG, "PM 就绪: DFS 80~160MHz, 自动 light sleep 开");
+    ESP_LOGI(TAG, PP_TEXT("PM 就绪: DFS 80~160MHz, 自动 light sleep 开", "Power saving ready: 80-160 MHz, automatic light sleep."));
 
     esp_pm_lock_create(ESP_PM_NO_LIGHT_SLEEP, 0, "usb_guard", &s_usb_lock);
     if (s_usb_lock) esp_pm_lock_acquire(s_usb_lock);
@@ -118,7 +119,7 @@ static void screen_wake(void)
     app_reset_diag_note(APP_RESET_DIAG_SCREEN_ON, bsp_battery_usb_connected(), -1, -1);
     if (s_active == 0) app_printer_show_update_notice();
     bsp_lvgl_unlock();
-    ESP_LOGI(TAG, "按键唤醒,亮屏");
+    ESP_LOGI(TAG, PP_TEXT("按键唤醒,亮屏", "Button pressed. Screen on."));
 }
 
 static void screen_off_tick(void *arg)
@@ -152,7 +153,7 @@ static void screen_off_tick(void *arg)
     app_update_set_idle_window(s_active == 0);
     app_poweroff_poll(true, false);
     bsp_lvgl_unlock();
-    ESP_LOGI(TAG, "空闲 %us,熄屏", seconds);
+    ESP_LOGI(TAG, PP_TEXT("空闲 %us,熄屏", "Idle for %us. Screen off."), seconds);
 }
 
 static void screen_off_init(void)
@@ -209,12 +210,12 @@ static bool screen_off_on_key(bsp_btn_ev_t ev)
 enum { UPDATE_MENU_INDEX = 3, RESET_MENU_INDEX = 4, SETTINGS_MENU_INDEX = 5 };
 
 static const demo_entry_t DEMOS[] = {
-    { "打印机", app_printer_enter,   app_printer_exit,   app_printer_key },
-    { "配网",   app_provision_enter, app_provision_exit, app_provision_key },
-    { "切网",   app_wifi_menu_enter, app_wifi_menu_exit, app_wifi_menu_key },
-    [UPDATE_MENU_INDEX] = { "检查更新", app_update_menu_enter, app_update_menu_exit, app_update_menu_key },
-    [RESET_MENU_INDEX] = { "重启测试", app_reset_menu_enter, app_reset_menu_exit, NULL },
-    [SETTINGS_MENU_INDEX] = { "基础设置", app_settings_enter, app_settings_exit, app_settings_key },
+    { PP_TEXT("打印机", "Printer"), app_printer_enter,   app_printer_exit,   app_printer_key },
+    { PP_TEXT("配网", "Setup"),   app_provision_enter, app_provision_exit, app_provision_key },
+    { PP_TEXT("切网", "Wi-Fi"),   app_wifi_menu_enter, app_wifi_menu_exit, app_wifi_menu_key },
+    [UPDATE_MENU_INDEX] = { PP_TEXT("检查更新", "Check updates"), app_update_menu_enter, app_update_menu_exit, app_update_menu_key },
+    [RESET_MENU_INDEX] = { PP_TEXT("重启测试", "Restart"), app_reset_menu_enter, app_reset_menu_exit, NULL },
+    [SETTINGS_MENU_INDEX] = { PP_TEXT("基础设置", "Settings"), app_settings_enter, app_settings_exit, app_settings_key },
 };
 #define DEMO_COUNT (sizeof(DEMOS) / sizeof(DEMOS[0]))
 
@@ -231,7 +232,7 @@ static void menu_refresh(void) {
         const char *name = DEMOS[i].name;
         if (i == UPDATE_MENU_INDEX) {
             char version[APP_UPDATE_VERSION_LEN];
-            if (app_update_available(version)) name = "有新版本";
+            if (app_update_available(version)) name = PP_TEXT("有新版本", "Update available");
         }
         lv_label_set_text_fmt(s_rows[i], "%s%s",
                               name,
@@ -308,7 +309,7 @@ static void on_key(bsp_btn_t btn, bsp_btn_ev_t ev, void *user) {
 // 开机动画结束回调(此时已持 LVGL 锁):未配网→配网模式;已配置→联网直达打印机屏
 static void boot_done(void) {
     if (s_needs_provisioning) {
-        ESP_LOGW(TAG, "设备未配网,进入配网模式(热点 + 网页)");
+        ESP_LOGW(TAG, PP_TEXT("设备未配网,进入配网模式(热点 + 网页)", "Setup required. Starting hotspot."));
         app_provision_start();
         s_active = 1;
         DEMOS[1].enter();
@@ -351,8 +352,8 @@ void app_main(void) {
     bsp_i2c_scan();
 
     if (bsp_display_init() != ESP_OK || !bsp_lvgl_init()) {
-        ESP_LOGE(TAG, "显示/LVGL 初始化失败,固件无法继续。"
-                      "检查 SPI 接线(MOSI=%d SCLK=%d CS=%d DC=%d BL=%d)",
+        ESP_LOGE(TAG, PP_TEXT("显示/LVGL 初始化失败,固件无法继续。", "Display initialization failed. Startup stopped.")
+                      PP_TEXT("检查 SPI 接线(MOSI=%d SCLK=%d CS=%d DC=%d BL=%d)", "Check display wiring (MOSI=%d SCLK=%d CS=%d DC=%d BL=%d)"),
                  BSP_LCD_MOSI, BSP_LCD_SCLK, BSP_LCD_CS, BSP_LCD_DC, BSP_LCD_BL);
         return;
     }
@@ -390,5 +391,5 @@ void app_main(void) {
         atomic_store_explicit(&s_started_boot_services, true, memory_order_release);
     }
 
-    ESP_LOGI(TAG, "就绪:Button=%d", s_ok[0]);
+    ESP_LOGI(TAG, PP_TEXT("就绪:Button=%d", "Ready. Buttons: %d"), s_ok[0]);
 }

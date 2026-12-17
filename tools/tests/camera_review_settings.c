@@ -64,7 +64,7 @@ static esp_err_t httpd_resp_send_chunk(httpd_req_t *req, const char *value, size
 }
 static void send_json(httpd_req_t *req, const char *json) { strlcpy(req->response,json,sizeof(req->response)); }
 static void schedule_restart(int ms) { restarts++; }
-bool config_save(const device_config_t *in) { nvs_config = *in; config_saves++; return true; }
+bool config_save_account(const device_config_t *in) { nvs_config = *in; config_saves++; return true; }
 void config_mark_provisioned(void) {}
 bool camera_config_load(const char *serial, camera_config_t *out) {
     *out=loaded_camera;
@@ -76,10 +76,13 @@ bool camera_config_save(const char *serial, const camera_config_t *cfg) {
     if (!camera_save_ok) return false;
     strlcpy(saved_serial,serial,sizeof(saved_serial)); saved_camera=*cfg; return true;
 }
+#define PROV_DEFAULT_REGION BAMBU_REGION_CHINA
+
 /* @HELPERS@ */
 /* @GET@ */
 /* @POST@ */
 /* @GET_CFG@ */
+static void clear_discovery(void);
 /* @SAVE_CFG@ */
 #ifdef _MSC_VER
 #pragma warning(push)
@@ -93,13 +96,13 @@ bool camera_config_save(const char *serial, const camera_config_t *cfg) {
 
 static void verify_eight_manual(void) {
     strlcpy(nvs_config.wifi_ssid[2], "Fixture WiFi", sizeof(nvs_config.wifi_ssid[2]));
-    char token[257];
-    memset(token, 0x1f, sizeof(token) - 1);
+    char token[BAMBU_TOKEN_CAP];
+    memset(token, 'A', sizeof(token) - 1);
     token[sizeof(token) - 1] = 0;
-    char body[2600] = "uid=11111111111111111111111111111111&token=";
+    char body[3600] = "region=global&uid=11111111111111111111111111111111&token=";
     size_t length = strlen(body);
-    for (int i = 0; i < 256; i++) {
-        memcpy(body + length, "%1F", 3);
+    for (int i = 0; i < BAMBU_TOKEN_FORM_MAX; i++) {
+        memcpy(body + length, "%41", 3);
         length += 3;
     }
     for (int i = 1; i <= CFG_MACHINE_MAX; i++) {
@@ -128,18 +131,22 @@ static void verify_eight_manual(void) {
     assert(!strcmp(nvs_config.bambu_token, token));
     assert(!strcmp(nvs_config.wifi_ssid[2], "Fixture WiFi"));
     httpd_req_t cfg = {0};
-    assert(cfg_handler(&cfg) == ESP_OK && strlen(cfg.response) > SBUF);
+    assert(cfg_handler(&cfg) == ESP_OK && strlen(cfg.response) > 500);
     assert(strstr(cfg.response, "\"limit\":8") && strstr(cfg.response, "\"sn8\":\"") && strstr(cfg.response, "\"name8\":\""));
-    assert(strstr(cfg.response, "\\u001f"));
+    assert(strstr(cfg.response, "\"region\":\"global\"") && !strstr(cfg.response, "\"token\""));
     assert(cfg.response[strlen(cfg.response) - 1] == '}');
-    const char *invalid[] = {"uid=1&token=x&sn1=ONE&sn8=ONE", "uid=1&token=x&sn8=ONE%00",
-                             "uid=1&token=x&forgotten_sn8=ONE", "uid=1&token=x&sn8=ONE&name8=12345678901234567"};
+    const char *invalid[] = {"region=global&uid=1&token=x&sn1=ONE&sn8=ONE", "region=global&uid=1&token=x&sn8=ONE%00",
+                             "region=global&uid=1&token=x&forgotten_sn8=ONE", "region=global&uid=1&token=x&sn8=ONE&name8=12345678901234567"};
     for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); i++) {
         httpd_req_t bad = {.body = invalid[i], .content_len = (int)strlen(invalid[i])};
         assert(save_handler(&bad) == ESP_OK && strstr(bad.response, "\"err\""));
         assert(config_saves == 1 && restarts == 1 && config_machine_count(&nvs_config) == CFG_MACHINE_MAX);
     }
-    const char *reduce = "uid=11&token=keep&sn8=ONLY8&name8=Retained";
+    const char *wrong_region = "region=china&uid=11111111111111111111111111111111&token=&sn1=ONE";
+    httpd_req_t crossed = {.body = wrong_region, .content_len = (int)strlen(wrong_region)};
+    assert(save_handler(&crossed) == ESP_OK && strstr(crossed.response, "\"err\""));
+    assert(config_saves == 1 && nvs_config.bambu_region == BAMBU_REGION_GLOBAL);
+    const char *reduce = "region=china&uid=11&token=keep&sn8=ONLY8&name8=Retained";
     httpd_req_t update = {.body = reduce, .content_len = (int)strlen(reduce)};
     assert(save_handler(&update) == ESP_OK && !strcmp(update.response, "{\"ok\":1}"));
     assert(config_saves == 2 && restarts == 2 && config_machine_count(&nvs_config) == 1);
@@ -173,6 +180,7 @@ static void verify_eight_discovery(void) {
     s_pending_discovery = calloc(1, sizeof(*s_pending_discovery) + total * sizeof(s_pending_discovery->devices[0]));
     assert(s_pending_discovery);
     s_pending_discovery->count = total;
+    s_pending_discovery->region = BAMBU_REGION_GLOBAL;
     s_pending_discovery->session = 1984;
     s_pending_discovery->expires = INT64_MAX;
     strlcpy(s_pending_discovery->uid, "100", sizeof(s_pending_discovery->uid));
@@ -200,6 +208,7 @@ static void verify_eight_discovery(void) {
     assert(discover_handler(&post) == ESP_OK && !strcmp(post.response, "{\"ok\":1,\"count\":8}"));
     assert(config_saves == 1 && restarts == 1 && !s_pending_discovery);
     assert(config_machine_count(&nvs_config) == 8 && !strcmp(nvs_config.bambu_token, "TEST-TOKEN"));
+    assert(nvs_config.bambu_region == BAMBU_REGION_GLOBAL);
     assert(!strcmp(nvs_config.bambu_sn[0], "DEVICE-FIXTURE-16") && !strcmp(nvs_config.bambu_sn[7], "DEVICE-FIXTURE-09"));
     assert(!strcmp(nvs_config.wifi_ssid[1], "Fixture WiFi"));
 }

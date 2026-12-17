@@ -10,7 +10,7 @@ set(CORE_ROOT "${CMAKE_CURRENT_LIST_DIR}/../..")
 # Copy bytes unchanged so quoted secrets.h resolves to the dummy test header,
 # even when a developer has a private main/secrets.h in their local checkout.
 configure_file("${CORE_ROOT}/main/app_mqtt.c" "${CMAKE_CURRENT_BINARY_DIR}/app_mqtt_under_test.c" COPYONLY)
-add_executable(test_mqtt_readonly test_mqtt_readonly.c
+add_executable(test_mqtt_readonly test_mqtt_readonly.c "${CORE_ROOT}/main/bambu_cloud.c"
     "${CMAKE_CURRENT_BINARY_DIR}/app_mqtt_under_test.c" "${CJSON_DIR}/cJSON.c"
     "${CORE_ROOT}/main/app_notify_transition.c" "${CORE_ROOT}/main/app_screen_policy.c")
 target_include_directories(test_mqtt_readonly PRIVATE stubs "${CORE_ROOT}/main" "${CJSON_DIR}")
@@ -20,6 +20,7 @@ if(MSVC)
 else()
     target_compile_options(test_mqtt_readonly PRIVATE -UNDEBUG -include "${CMAKE_CURRENT_LIST_DIR}/stubs/compat.h")
 endif()
+add_test(NAME mqtt_global_account COMMAND test_mqtt_readonly global)
 add_test(NAME mqtt_readonly COMMAND test_mqtt_readonly)
 
 add_executable(test_update_policy test_update_policy.c "${CORE_ROOT}/main/app_update_policy.c" "${CJSON_DIR}/cJSON.c")

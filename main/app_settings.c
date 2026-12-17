@@ -1,3 +1,4 @@
+#include "printpet_text.h"
 #include "app_settings.h"
 #include "app_notify.h"
 #include "font_zh.h"
@@ -80,11 +81,11 @@ static void queue_save(void)
 
 static void refresh(void)
 {
-    lv_label_set_text(s_value[KEY_SOUND], app_settings_key_sound() ? "开" : "关");
+    lv_label_set_text(s_value[KEY_SOUND], app_settings_key_sound() ? PP_TEXT("开", "On") : PP_TEXT("关", "Off"));
     lv_label_set_text_fmt(s_value[KEY_SOUND_VOLUME], "%u%%", app_settings_key_volume());
     unsigned seconds = app_settings_screen_seconds();
-    if (seconds) lv_label_set_text_fmt(s_value[SCREEN_TIME], "%u 秒", seconds);
-    else lv_label_set_text(s_value[SCREEN_TIME], "常亮");
+    if (seconds) lv_label_set_text_fmt(s_value[SCREEN_TIME], PP_TEXT("%u 秒", "%u sec"), seconds);
+    else lv_label_set_text(s_value[SCREEN_TIME], PP_TEXT("常亮", "Always on"));
     for (unsigned i = 0; i < ROWS; i++) ui_pixel_set_selected(s_row[i], s_selected == i, true);
 }
 
@@ -92,17 +93,17 @@ void app_settings_enter(void)
 {
     if (s_screen) return;
     s_selected = KEY_SOUND;
-    s_screen = ui_pixel_screen_create("设置");
-    const char *labels[] = {"按键音", "按键音量", "亮屏时间"};
+    s_screen = ui_pixel_screen_create(PP_TEXT("设置", "Settings"));
+    const char *labels[] = {PP_TEXT("按键音", "Key sounds"), PP_TEXT("按键音量", "Key volume"), PP_TEXT("亮屏时间", "Screen time")};
     for (unsigned i = 0; i < ROWS; i++) {
         s_row[i] = ui_pixel_panel_create(s_screen, 17, 60 + (int)i * 50, 201, 39, UI_PAPER);
         lv_obj_align(ui_pixel_label(s_row[i], labels[i], &font_zh14, UI_INK), LV_ALIGN_LEFT_MID, 0, 0);
         s_value[i] = ui_pixel_label(s_row[i], "", &font_zh14, UI_INK);
         lv_obj_align(s_value[i], LV_ALIGN_RIGHT_MID, 0, 0);
     }
-    lv_obj_align(ui_pixel_label(s_screen, "上下选择 · OK 调整", &font_zh14, UI_PAPER),
+    lv_obj_align(ui_pixel_label(s_screen, PP_TEXT("上下选择 · OK 调整", "Up/Down · OK Adjust"), &font_zh14, UI_PAPER),
                  LV_ALIGN_TOP_MID, 0, 220);
-    lv_obj_align(ui_pixel_label(s_screen, "长按 OK 返回", &font_zh14, UI_PAPER),
+    lv_obj_align(ui_pixel_label(s_screen, PP_TEXT("长按 OK 返回", "Hold OK to go back"), &font_zh14, UI_PAPER),
                  LV_ALIGN_TOP_MID, 0, 246);
     refresh();
     lv_screen_load(s_screen);

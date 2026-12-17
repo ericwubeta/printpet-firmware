@@ -1,6 +1,7 @@
 // main/app_printer.c —— 打印机状态主界面。
 // Read-only pages: progress, camera, temperature, AMS and device.
 // 数据源:app_mqtt 快照 + bsp_battery;1 秒定时刷新,OK 键上下文操作。
+#include "printpet_text.h"
 #include "app_printer.h"
 #include "app_update.h"
 #include "app_identity.h"
@@ -264,11 +265,11 @@ static int digits_width(int n, int scale)
 // 状态 → 中文/颜色
 static const char *state_zh(const char *st, uint32_t *col)
 {
-    if (!st || !st[0] || !strcmp(st, "IDLE"))  { *col = C_DIM;   return "空闲"; }
-    if (!strcmp(st, "RUNNING"))                { *col = C_GREEN; return "打印中"; }
-    if (!strcmp(st, "PAUSE"))                  { *col = C_YELLOW; return "已暂停"; }
-    if (!strcmp(st, "FAILED"))                 { *col = C_RED;   return "打印失败"; }
-    if (!strcmp(st, "FINISH"))                 { *col = C_CYAN;  return "打印完成"; }
+    if (!st || !st[0] || !strcmp(st, "IDLE"))  { *col = C_DIM;   return PP_TEXT("空闲", "Idle"); }
+    if (!strcmp(st, "RUNNING"))                { *col = C_GREEN; return PP_TEXT("打印中", "Printing"); }
+    if (!strcmp(st, "PAUSE"))                  { *col = C_YELLOW; return PP_TEXT("已暂停", "Paused"); }
+    if (!strcmp(st, "FAILED"))                 { *col = C_RED;   return PP_TEXT("打印失败", "Print failed"); }
+    if (!strcmp(st, "FINISH"))                 { *col = C_CYAN;  return PP_TEXT("打印完成", "Print complete"); }
     *col = C_DIM;
     return st;
 }
@@ -361,7 +362,7 @@ static void status_bar_build(void)
     lv_obj_set_style_radius(s_bar, 0, 0);
     rect(s_scr, 0, BAR_Y + BAR_H, 240, 1, C_LINE);
     s_bar_lbl = label(s_bar, &font_zh14_names, C_DIM, LV_TEXT_ALIGN_LEFT);
-    lv_label_set_text(s_bar_lbl, "等待数据");
+    lv_label_set_text(s_bar_lbl, PP_TEXT("等待数据", "Waiting for data"));
     lv_label_set_long_mode(s_bar_lbl, LV_LABEL_LONG_DOT);
     lv_obj_set_width(s_bar_lbl, 226);
     lv_obj_align(s_bar_lbl, LV_ALIGN_LEFT_MID, 7, 0);
@@ -387,8 +388,8 @@ static void refresh_status_bar(const bambu_state_t *st)
         lv_obj_set_style_text_color(s_bar_lbl,
             lv_color_hex(paused ? 0x241A00 : 0xFFFFFF), 0);
     } else {
-        const char *cloud = st->cloud == BAMBU_CLOUD_ONLINE    ? "云在线"
-                          : st->cloud == BAMBU_CLOUD_CONNECTING ? "云连接中" : "云离线";
+        const char *cloud = st->cloud == BAMBU_CLOUD_ONLINE    ? PP_TEXT("云在线", "Online")
+                          : st->cloud == BAMBU_CLOUD_CONNECTING ? PP_TEXT("云连接中", "Connecting") : PP_TEXT("云离线", "Offline");
         // 状态条常驻显示当前连的 WiFi 名,出门自动切网后不用翻页也能确认。
         // 名字最长 32 字节,缓冲给足;超宽由 label 的 DOT 模式末尾省略。
         const char *ssid = app_wifi_current_ssid();
@@ -398,7 +399,7 @@ static void refresh_status_bar(const bambu_state_t *st)
             else      snprintf(t, sizeof(t), "%s · %s", cust, cloud);
         } else {
             if (ssid) snprintf(t, sizeof(t), "%s · %s", cloud, ssid);
-            else      snprintf(t, sizeof(t), "%s · 未联网", cloud);
+            else      snprintf(t, sizeof(t), PP_TEXT("%s · 未联网", "%s · Offline"), cloud);
         }
         lv_label_set_text(s_bar_lbl, t);
         lv_obj_set_style_bg_color(s_bar, lv_color_hex(C_PANEL), 0);
@@ -411,11 +412,11 @@ static void refresh_status_bar(const bambu_state_t *st)
 static void page_progress_build(lv_obj_t *p)
 {
     s_status = label(p, &font_zh20, C_GREEN, LV_TEXT_ALIGN_CENTER);
-    lv_label_set_text(s_status, "空闲");
+    lv_label_set_text(s_status, PP_TEXT("空闲", "Idle"));
     lv_obj_align(s_status, LV_ALIGN_TOP_MID, 0, 0);
 
     s_job = label(p, &font_zh14_names, C_DIM, LV_TEXT_ALIGN_CENTER);
-    lv_label_set_text(s_job, "等待任务");
+    lv_label_set_text(s_job, PP_TEXT("等待任务", "Waiting for job"));
     lv_obj_align(s_job, LV_ALIGN_TOP_MID, 0, 22);
     lv_label_set_long_mode(s_job, LV_LABEL_LONG_CLIP);
     lv_obj_set_width(s_job, 220);
@@ -437,10 +438,10 @@ static void page_progress_build(lv_obj_t *p)
 
     // 温度/层/风扇 chip(2x2)
     lv_obj_t *kl;
-    chip_build(p, 14, 188, 108, 20, "喷嘴", C_ORANGE, &kl, &s_c_noz_v);
-    chip_build(p, 118, 188, 108, 20, "热床", C_GREEN_L, &kl, &s_c_bed_v);
-    chip_build(p, 14, 210, 108, 20, "层", C_CYAN, &kl, &s_c_layer_v);
-    chip_build(p, 118, 210, 108, 20, "风扇", C_DIM, &kl, &s_c_fan_v);
+    chip_build(p, 14, 188, 108, 20, PP_TEXT("喷嘴", "Nozzle"), C_ORANGE, &kl, &s_c_noz_v);
+    chip_build(p, 118, 188, 108, 20, PP_TEXT("热床", "Bed"), C_GREEN_L, &kl, &s_c_bed_v);
+    chip_build(p, 14, 210, 108, 20, PP_TEXT("层", "Layers"), C_CYAN, &kl, &s_c_layer_v);
+    chip_build(p, 118, 210, 108, 20, PP_TEXT("风扇", "Fans"), C_DIM, &kl, &s_c_fan_v);
 
     // 剩余 / 完成时刻(OK 切换)
     s_time_lbl = label(p, &font_zh20, C_GREEN_L, LV_TEXT_ALIGN_CENTER);
@@ -448,7 +449,7 @@ static void page_progress_build(lv_obj_t *p)
     lv_obj_align(s_time_lbl, LV_ALIGN_TOP_MID, 0, 232);
 
     s_time_hint = label(p, &font_zh14, 0x445262, LV_TEXT_ALIGN_CENTER);
-    lv_label_set_text(s_time_hint, "OK 切换剩余/完成");
+    lv_label_set_text(s_time_hint, PP_TEXT("OK 切换剩余/完成", "OK: ETA / Time left"));
     lv_obj_align(s_time_hint, LV_ALIGN_TOP_MID, 0, 254);
 }
 
@@ -458,7 +459,7 @@ static void refresh_progress(const bambu_state_t *st)
     const char *zh = state_zh(st->gcode_state, &st_col);
     lv_label_set_text(s_status, zh);
     lv_obj_set_style_text_color(s_status, lv_color_hex(st_col), 0);
-    lv_label_set_text(s_job, st->job[0] ? st->job : "等待任务");
+    lv_label_set_text(s_job, st->job[0] ? st->job : PP_TEXT("等待任务", "Waiting for job"));
 
     // 大号百分比 + 横向进度条(替代折线圆环)
     uint32_t num_col = state_ring_color(st->gcode_state);
@@ -500,23 +501,23 @@ static void refresh_progress(const bambu_state_t *st)
     if (st->remain_min > 0) {
         if (!s_show_eta) {
             int h = st->remain_min / 60, m = st->remain_min % 60;
-            if (h > 0) snprintf(t2, sizeof(t2), "剩余 %dh%02dm", h, m);
-            else       snprintf(t2, sizeof(t2), "剩余 %dm", m);
-            lv_label_set_text(s_time_hint, "OK 切换完成时刻");
+            if (h > 0) snprintf(t2, sizeof(t2), PP_TEXT("剩余 %dh%02dm", "Left %dh%02dm"), h, m);
+            else       snprintf(t2, sizeof(t2), PP_TEXT("剩余 %dm", "Left %dm"), m);
+            lv_label_set_text(s_time_hint, PP_TEXT("OK 切换完成时刻", "OK: ETA"));
         } else if (app_wifi_time_ready()) {
             time_t eta = time(NULL) + (time_t)st->remain_min * 60;
             struct tm tmv;
             localtime_r(&eta, &tmv);
-            snprintf(t2, sizeof(t2), "%02d:%02d 完成", tmv.tm_hour, tmv.tm_min);
-            lv_label_set_text(s_time_hint, "OK 切换剩余时间");
+            snprintf(t2, sizeof(t2), PP_TEXT("%02d:%02d 完成", "ETA %02d:%02d"), tmv.tm_hour, tmv.tm_min);
+            lv_label_set_text(s_time_hint, PP_TEXT("OK 切换剩余时间", "OK: Time left"));
         } else {
-            snprintf(t2, sizeof(t2), "--:-- 完成");
-            lv_label_set_text(s_time_hint, "OK 切换剩余时间");
+            snprintf(t2, sizeof(t2), PP_TEXT("--:-- 完成", "ETA --:--"));
+            lv_label_set_text(s_time_hint, PP_TEXT("OK 切换剩余时间", "OK: Time left"));
         }
         lv_label_set_text(s_time_lbl, t2);
     } else {
         lv_label_set_text(s_time_lbl, "--");
-        lv_label_set_text(s_time_hint, "OK 切换剩余/完成");
+        lv_label_set_text(s_time_hint, PP_TEXT("OK 切换剩余/完成", "OK: ETA / Time left"));
     }
 }
 
@@ -547,8 +548,8 @@ static void page_camera_build(lv_obj_t *p) {
     rect(p, 12, 224, 216, 4, C_LINE);
     s_cam_fill = rect(p, 12, 224, 0, 4, C_GREEN);
     lv_obj_t *key;
-    chip_build(p, 12, 237, 104, 22, "喷嘴", C_ORANGE, &key, &s_cam_nozzle);
-    chip_build(p, 124, 237, 104, 22, "热床", C_GREEN_L, &key, &s_cam_bed);
+    chip_build(p, 12, 237, 104, 22, PP_TEXT("喷嘴", "Nozzle"), C_ORANGE, &key, &s_cam_nozzle);
+    chip_build(p, 124, 237, 104, 22, PP_TEXT("热床", "Bed"), C_GREEN_L, &key, &s_cam_bed);
 }
 
 static void refresh_camera(const bambu_state_t *st) {
@@ -560,15 +561,15 @@ static void refresh_camera(const bambu_state_t *st) {
     bool progress = printing || !strcmp(st->gcode_state, "FINISH") || !strcmp(st->gcode_state, "FAILED");
     lv_label_set_text(s_cam_state, state);
     lv_obj_set_style_text_color(s_cam_state, lv_color_hex(color), 0);
-    lv_label_set_text(s_cam_job, progress && st->job[0] ? st->job : "等待任务");
+    lv_label_set_text(s_cam_job, progress && st->job[0] ? st->job : PP_TEXT("等待任务", "Waiting for job"));
     char text[48];
-    if (st->total_layer > 0 && progress) snprintf(text, sizeof(text), "%d/%d 层", st->layer, st->total_layer);
-    else strlcpy(text, "--/-- 层", sizeof(text));
+    if (st->total_layer > 0 && progress) snprintf(text, sizeof(text), PP_TEXT("%d/%d 层", "%d/%d layers"), st->layer, st->total_layer);
+    else strlcpy(text, PP_TEXT("--/-- 层", "--/-- layers"), sizeof(text));
     lv_label_set_text(s_cam_layer, text);
     if (progress) snprintf(text, sizeof(text), "%d%%", st->pct);
     else strlcpy(text, "--", sizeof(text));
     lv_label_set_text(s_cam_pct, text);
-    if (printing && st->remain_min > 0) snprintf(text, sizeof(text), "剩余 %dh%02dm", st->remain_min/60, st->remain_min%60);
+    if (printing && st->remain_min > 0) snprintf(text, sizeof(text), PP_TEXT("剩余 %dh%02dm", "Left %dh%02dm"), st->remain_min/60, st->remain_min%60);
     else strlcpy(text, "--", sizeof(text));
     lv_label_set_text(s_cam_remain, text);
     set_bar_pct(s_cam_fill, progress ? st->pct : 0, 216);
@@ -611,12 +612,12 @@ static void page_temp_build(lv_obj_t *p)
     // 喷头
     card(p, 10, 2, 220, 62, C_PANEL);
     lv_obj_t *n1 = label(p, &font_zh14, C_DIM, LV_TEXT_ALIGN_LEFT);
-    lv_label_set_text(n1, "喷头"); lv_obj_align(n1, LV_ALIGN_TOP_LEFT, 20, 8);
+    lv_label_set_text(n1, PP_TEXT("喷头", "Nozzles")); lv_obj_align(n1, LV_ALIGN_TOP_LEFT, 20, 8);
     s_noz_cur = label(p, &lv_font_montserrat_20, C_ORANGE, LV_TEXT_ALIGN_RIGHT);
     lv_label_set_text(s_noz_cur, "--");
     lv_obj_align(s_noz_cur, LV_ALIGN_TOP_RIGHT, -20, 4);
     s_noz_tgt = label(p, &font_zh14, C_DIM, LV_TEXT_ALIGN_RIGHT);
-    lv_label_set_text(s_noz_tgt, "目标 --");
+    lv_label_set_text(s_noz_tgt, PP_TEXT("目标 --", "Set --"));
     lv_obj_align(s_noz_tgt, LV_ALIGN_TOP_RIGHT, -20, 30);
     rect(p, 20, 50, 200, 6, C_LINE);
     s_noz_bar = rect(p, 20, 50, 0, 6, C_ORANGE);
@@ -625,12 +626,12 @@ static void page_temp_build(lv_obj_t *p)
     // 热床
     card(p, 10, 68, 220, 62, C_PANEL);
     lv_obj_t *n2 = label(p, &font_zh14, C_DIM, LV_TEXT_ALIGN_LEFT);
-    lv_label_set_text(n2, "热床"); lv_obj_align(n2, LV_ALIGN_TOP_LEFT, 20, 74);
+    lv_label_set_text(n2, PP_TEXT("热床", "Bed")); lv_obj_align(n2, LV_ALIGN_TOP_LEFT, 20, 74);
     s_bed_cur = label(p, &lv_font_montserrat_20, C_GREEN_L, LV_TEXT_ALIGN_RIGHT);
     lv_label_set_text(s_bed_cur, "--");
     lv_obj_align(s_bed_cur, LV_ALIGN_TOP_RIGHT, -20, 70);
     s_bed_tgt = label(p, &font_zh14, C_DIM, LV_TEXT_ALIGN_RIGHT);
-    lv_label_set_text(s_bed_tgt, "目标 --");
+    lv_label_set_text(s_bed_tgt, PP_TEXT("目标 --", "Set --"));
     lv_obj_align(s_bed_tgt, LV_ALIGN_TOP_RIGHT, -20, 96);
     rect(p, 20, 116, 200, 6, C_LINE);
     s_bed_bar = rect(p, 20, 116, 0, 6, C_GREEN_L);
@@ -639,7 +640,7 @@ static void page_temp_build(lv_obj_t *p)
     // 腔温
     card(p, 10, 134, 220, 58, C_PANEL);
     lv_obj_t *n3 = label(p, &font_zh14, C_DIM, LV_TEXT_ALIGN_LEFT);
-    lv_label_set_text(n3, "腔温"); lv_obj_align(n3, LV_ALIGN_TOP_LEFT, 20, 148);
+    lv_label_set_text(n3, PP_TEXT("腔温", "Chamb.")); lv_obj_align(n3, LV_ALIGN_TOP_LEFT, 20, 148);
     s_cham_cur = label(p, &lv_font_montserrat_20, C_CYAN, LV_TEXT_ALIGN_RIGHT);
     lv_label_set_text(s_cham_cur, "--");
     lv_obj_align(s_cham_cur, LV_ALIGN_TOP_RIGHT, -20, 144);
@@ -649,7 +650,7 @@ static void page_temp_build(lv_obj_t *p)
     // 预计剩余
     card(p, 10, 196, 220, 58, C_PANEL);
     lv_obj_t *n4 = label(p, &font_zh14, C_DIM, LV_TEXT_ALIGN_LEFT);
-    lv_label_set_text(n4, "预计剩余"); lv_obj_align(n4, LV_ALIGN_TOP_LEFT, 20, 214);
+    lv_label_set_text(n4, PP_TEXT("预计剩余", "Time left")); lv_obj_align(n4, LV_ALIGN_TOP_LEFT, 20, 214);
     s_temp_remain = label(p, &lv_font_montserrat_20, C_GREEN_L, LV_TEXT_ALIGN_RIGHT);
     lv_label_set_text(s_temp_remain, "--");
     lv_obj_align(s_temp_remain, LV_ALIGN_TOP_RIGHT, -20, 210);
@@ -666,14 +667,14 @@ static void refresh_temp(const bambu_state_t *st)
 
     snprintf(t, sizeof(t), "%d°", st->nozzle_t);
     lv_label_set_text(s_noz_cur, t);
-    snprintf(t, sizeof(t), "目标 %d°", st->nozzle_target);
+    snprintf(t, sizeof(t), PP_TEXT("目标 %d°", "Set %d°"), st->nozzle_target);
     lv_label_set_text(s_noz_tgt, t);
     set_bar_pct(s_noz_bar, st->nozzle_t * 100 / noz_max, 200);
     set_bar_mark(s_noz_mark, st->nozzle_target * 100 / noz_max, 200, 20);
 
     snprintf(t, sizeof(t), "%d°", st->bed_t);
     lv_label_set_text(s_bed_cur, t);
-    snprintf(t, sizeof(t), "目标 %d°", st->bed_target);
+    snprintf(t, sizeof(t), PP_TEXT("目标 %d°", "Set %d°"), st->bed_target);
     lv_label_set_text(s_bed_tgt, t);
     set_bar_pct(s_bed_bar, st->bed_t * 100 / bed_max, 200);
     set_bar_mark(s_bed_mark, st->bed_target * 100 / bed_max, 200, 20);
@@ -699,7 +700,7 @@ static void refresh_temp(const bambu_state_t *st)
 static void page_material_build(lv_obj_t *p, bool external)
 {
     s_material_title = label(p, &font_zh14, C_GREEN_L, LV_TEXT_ALIGN_CENTER);
-    lv_label_set_text(s_material_title, external ? "外挂耗材" : "耗材 · AMS");
+    lv_label_set_text(s_material_title, external ? PP_TEXT("外挂耗材", "External spool") : PP_TEXT("耗材 · AMS", "Filament · AMS"));
     lv_obj_align(s_material_title, LV_ALIGN_TOP_MID, 0, 4);
     s_material_status = label(p, &font_zh14, C_DIM, LV_TEXT_ALIGN_CENTER);
     lv_label_set_long_mode(s_material_status, LV_LABEL_LONG_CLIP);
@@ -765,14 +766,14 @@ static void refresh_materials(const bambu_tray_t *trays, int count, bool externa
             lv_label_set_text_fmt(s_material_remain[i], slot->tray_weight > 0 ? "%dg" : "%d%%",
                                   slot->tray_weight > 0 ? slot->tray_remain : pct);
         } else {
-            lv_label_set_text(s_material_remain[i], used ? "--" : "空槽");
+            lv_label_set_text(s_material_remain[i], used ? "--" : PP_TEXT("空槽", "Empty"));
         }
         int height = pct > 0 ? (pct > 100 ? 52 : pct * 52 / 100) : 0;
         lv_obj_set_height(s_material_gauge[i], height);
         lv_obj_align(s_material_gauge[i], LV_ALIGN_BOTTOM_MID, 0, 0);
         lv_obj_set_style_bg_color(s_material_gauge[i], lv_color_hex(pct > 20 ? C_GREEN_L : C_YELLOW), 0);
     }
-    if (active_name) lv_label_set_text_fmt(s_material_status, "在用 %s", active_name);
+    if (active_name) lv_label_set_text_fmt(s_material_status, PP_TEXT("在用 %s", "Active %s"), active_name);
     else lv_label_set_text(s_material_status, status);
 }
 
@@ -782,27 +783,27 @@ static void refresh_ams(const bambu_state_t *st, int ams_idx, int total_ams)
     if (!a->present)
         lv_label_set_text_fmt(s_material_title, "AMS %d", ams_idx + 1);
     else if (a->humidity_raw > 0 && a->temp > 0)
-        lv_label_set_text_fmt(s_material_title, "AMS %d · %d台 · 湿%d%% · %d°",
+        lv_label_set_text_fmt(s_material_title, PP_TEXT("AMS %d · %d台 · 湿%d%% · %d°", "AMS %d · %d · %d%% RH · %d°"),
                               ams_idx + 1, total_ams, a->humidity_raw, a->temp);
     else if (a->temp > 0)
-        lv_label_set_text_fmt(s_material_title, "AMS %d · %d台 · 干燥%d · %d°",
+        lv_label_set_text_fmt(s_material_title, PP_TEXT("AMS %d · %d台 · 干燥%d · %d°", "AMS %d · %d · Dry %d · %d°"),
                               ams_idx + 1, total_ams, a->humidity >= 0 ? a->humidity : 0, a->temp);
     else
-        lv_label_set_text_fmt(s_material_title, "AMS %d · %d台 · 干燥%d",
+        lv_label_set_text_fmt(s_material_title, PP_TEXT("AMS %d · %d台 · 干燥%d", "AMS %d · %d · Dry %d"),
                               ams_idx + 1, total_ams, a->humidity >= 0 ? a->humidity : 0);
-    refresh_materials(a->tray, BAMBU_TRAY_MAX, false, "在用 --");
+    refresh_materials(a->tray, BAMBU_TRAY_MAX, false, PP_TEXT("在用 --", "Active --"));
 }
 
 static void refresh_ht(const bambu_ht_t *unit, int index)
 {
     if (unit->humidity_raw > 0 && unit->temp > 0)
-        lv_label_set_text_fmt(s_material_title, "AMS HT %c · 湿%d%% · %d°",
+        lv_label_set_text_fmt(s_material_title, PP_TEXT("AMS HT %c · 湿%d%% · %d°", "HT %c · %d%% RH · %d°"),
                               'A' + index, unit->humidity_raw, unit->temp);
     else if (unit->temp > 0)
         lv_label_set_text_fmt(s_material_title, "AMS HT %c · %d°", 'A' + index, unit->temp);
     else
         lv_label_set_text_fmt(s_material_title, "AMS HT %c", 'A' + index);
-    refresh_materials(&unit->tray, 1, false, "在用 --");
+    refresh_materials(&unit->tray, 1, false, PP_TEXT("在用 --", "Active --"));
 }
 
 // ------------------------------------------------------------ 设备页
@@ -821,7 +822,7 @@ static void refresh_device_version(void)
     char latest[APP_UPDATE_VERSION_LEN];
     if (app_update_available(latest)) {
         lv_obj_set_height(s_d_hms_panel, 60);
-        lv_label_set_text_fmt(s_d_version, "v%s  新版本 v%s\n" APP_UPDATE_SITE, FW_VERSION, latest);
+        lv_label_set_text_fmt(s_d_version, PP_TEXT("v%s  新版本 v%s\n", "v%s  Update v%s\n") APP_UPDATE_SITE, FW_VERSION, latest);
     } else {
         lv_obj_set_height(s_d_hms_panel, 72);
         lv_label_set_text_fmt(s_d_version, APP_PRODUCT_NAME " v%s", FW_VERSION);
@@ -830,17 +831,17 @@ static void refresh_device_version(void)
 
 static void page_device_build(lv_obj_t *p)
 {
-    device_line(p, 6,  "打印机", &s_d_sn);
-    device_line(p, 30, "打印机WiFi", &s_d_rssi);
-    device_line(p, 54, "打印机IP", &s_d_ip);
-    device_line(p, 78, "云连接", &s_d_cloud);
-    device_line(p, 102,"在线时长", &s_d_uptime);
+    device_line(p, 6,  PP_TEXT("打印机", "Printer"), &s_d_sn);
+    device_line(p, 30, PP_TEXT("打印机WiFi", "Printer Wi-Fi"), &s_d_rssi);
+    device_line(p, 54, PP_TEXT("打印机IP", "Printer IP"), &s_d_ip);
+    device_line(p, 78, PP_TEXT("云连接", "Cloud"), &s_d_cloud);
+    device_line(p, 102,PP_TEXT("在线时长", "Uptime"), &s_d_uptime);
     // WiFi 名单独一行(左侧标签占 70px,值区限宽 136px,超长末尾省略),
     // 信号强度另起一行:两者挤一行时中文 SSID 会长到压住下一行。
-    device_line(p, 126,"通行证WiFi", &s_d_wifi);
+    device_line(p, 126,PP_TEXT("通行证WiFi", "Passport Wi-Fi"), &s_d_wifi);
     lv_obj_set_width(s_d_wifi, 136);
     lv_label_set_long_mode(s_d_wifi, LV_LABEL_LONG_DOT);
-    device_line(p, 150,"信号强度", &s_d_wifi_rssi);
+    device_line(p, 150,PP_TEXT("信号强度", "Signal"), &s_d_wifi_rssi);
 
     // HMS 告警面板
     s_d_hms_panel = rect(p, 10, 170, 220, 72, 0x1A1418);
@@ -848,7 +849,7 @@ static void page_device_build(lv_obj_t *p)
     lv_obj_set_style_border_width(s_d_hms_panel, 1, 0);
     lv_obj_set_style_border_color(s_d_hms_panel, lv_color_hex(0x3A2226), 0);
     s_d_hms_lbl = label(s_d_hms_panel, &font_zh14, C_TEXT, LV_TEXT_ALIGN_LEFT);
-    lv_label_set_text(s_d_hms_lbl, "告警:无");
+    lv_label_set_text(s_d_hms_lbl, PP_TEXT("告警:无", "No alerts"));
     lv_obj_align(s_d_hms_lbl, LV_ALIGN_TOP_LEFT, 8, 6);
     lv_label_set_long_mode(s_d_hms_lbl, LV_LABEL_LONG_WRAP);
     lv_obj_set_width(s_d_hms_lbl, 204);
@@ -876,15 +877,15 @@ static void refresh_device(const bambu_state_t *st)
 
     switch (st->cloud) {
     case BAMBU_CLOUD_ONLINE:
-        strcpy(t, "已连接");
+        strcpy(t, PP_TEXT("已连接", "Connected"));
         lv_obj_set_style_text_color(s_d_cloud, lv_color_hex(C_GREEN_L), 0);
         break;
     case BAMBU_CLOUD_CONNECTING:
-        strcpy(t, "连接中");
+        strcpy(t, PP_TEXT("连接中", "Connecting"));
         lv_obj_set_style_text_color(s_d_cloud, lv_color_hex(C_YELLOW), 0);
         break;
     default:
-        strcpy(t, "离线");
+        strcpy(t, PP_TEXT("离线", "Offline"));
         lv_obj_set_style_text_color(s_d_cloud, lv_color_hex(C_DIM), 0);
         break;
     }
@@ -898,14 +899,14 @@ static void refresh_device(const bambu_state_t *st)
     // 实际关联的 WiFi 名(不是存档里"打算连"的),出门自动切换后可直接确认。
     // 名字与信号强度分两行显示,避免长 SSID 压到下一行。
     const char *wifi_ssid = app_wifi_current_ssid();
-    lv_label_set_text(s_d_wifi, wifi_ssid ? wifi_ssid : "未连接");
+    lv_label_set_text(s_d_wifi, wifi_ssid ? wifi_ssid : PP_TEXT("未连接", "Offline"));
     if (wifi_ssid) snprintf(t, sizeof(t), "%d dBm", app_wifi_rssi());
     else           strcpy(t, "-");
     lv_label_set_text(s_d_wifi_rssi, t);
 
     // HMS 告警面板
     if (st->hms_count > 0) {
-        snprintf(t, sizeof(t), "告警 %d 条", st->hms_count);
+        snprintf(t, sizeof(t), PP_TEXT("告警 %d 条", "%d alerts"), st->hms_count);
         for (int i = 0; i < st->hms_count; i++) {
             char one[MSG_MAX];
             const char *txt = hms_lookup(st->hms[i].code, one, sizeof(one));
@@ -918,7 +919,7 @@ static void refresh_device(const bambu_state_t *st)
         lv_obj_set_style_bg_color(s_d_hms_panel, lv_color_hex(
             (st->gcode_state[0] && !strcmp(st->gcode_state, "PAUSE")) ? 0x1A180D : 0x1A1418), 0);
     } else {
-        lv_label_set_text(s_d_hms_lbl, "告警:无");
+        lv_label_set_text(s_d_hms_lbl, PP_TEXT("告警:无", "No alerts"));
         lv_obj_set_style_bg_color(s_d_hms_panel, lv_color_hex(0x141C18), 0);
     }
 }
@@ -1057,7 +1058,7 @@ static void refresh_all(void)
     case 1: refresh_temp(&st); break;
     case 6: refresh_device(&st); break;
     case EXTERNAL_SLOT: {
-        const char *status = st.ams_active ? "在用 AMS" : external_loaded ? "" : "未上报耗材";
+        const char *status = st.ams_active ? PP_TEXT("在用 AMS", "Active AMS") : external_loaded ? "" : PP_TEXT("未上报耗材", "No filament data");
         refresh_materials(st.external_trays, BAMBU_EXTERNAL_MAX, true, status);
         break;
     }
@@ -1156,18 +1157,18 @@ static void ov_build(void)
 static uint32_t ov_state_text(const bambu_state_t *st, char *out, int n)
 {
     if (st->hms_count > 0) {
-        snprintf(out, n, "HMS 告警");
+        snprintf(out, n, PP_TEXT("HMS 告警", "HMS alerts"));
         return C_RED;
     }
     const char *s = st->gcode_state;
     if (!strcmp(s, "RUNNING")) {
-        snprintf(out, n, "打印中 · 剩 %d时%d分", st->remain_min / 60, st->remain_min % 60);
+        snprintf(out, n, PP_TEXT("打印中 · 剩 %d时%d分", "Printing · %dh %dm left"), st->remain_min / 60, st->remain_min % 60);
         return C_GREEN;
     }
-    if (!strcmp(s, "PAUSE"))  { snprintf(out, n, "已暂停"); return C_YELLOW; }
-    if (!strcmp(s, "FINISH")) { snprintf(out, n, "已完成"); return C_CYAN; }
-    if (!strcmp(s, "FAILED")) { snprintf(out, n, "失败");   return C_RED; }
-    snprintf(out, n, "空闲 · 等待任务");
+    if (!strcmp(s, "PAUSE"))  { snprintf(out, n, PP_TEXT("已暂停", "Paused")); return C_YELLOW; }
+    if (!strcmp(s, "FINISH")) { snprintf(out, n, PP_TEXT("已完成", "Done")); return C_CYAN; }
+    if (!strcmp(s, "FAILED")) { snprintf(out, n, PP_TEXT("失败", "failed"));   return C_RED; }
+    snprintf(out, n, PP_TEXT("空闲 · 等待任务", "Idle · Waiting"));
     return C_DIM;
 }
 
@@ -1186,9 +1187,9 @@ static void ov_refresh(void)
         }
         if (count > OV_PAGE_SIZE) {
             int pages = (count + OV_PAGE_SIZE - 1) / OV_PAGE_SIZE;
-            lv_label_set_text_fmt(s_bar_lbl, "多机总览  %d/%d", first / OV_PAGE_SIZE + 1, pages);
+            lv_label_set_text_fmt(s_bar_lbl, PP_TEXT("多机总览  %d/%d", "Printers %d/%d"), first / OV_PAGE_SIZE + 1, pages);
         } else {
-            lv_label_set_text(s_bar_lbl, "多机总览");
+            lv_label_set_text(s_bar_lbl, PP_TEXT("多机总览", "Printers"));
         }
     }
 
@@ -1204,7 +1205,7 @@ static void ov_refresh(void)
         int selen = snv ? (int)strlen(snv) : 0;
         const char *tail = (selen >= 4) ? snv + selen - 4 : (snv ? snv : "");
         if (cust && cust[0]) snprintf(nm, sizeof(nm), "%s #%s", cust, tail);
-        else                 snprintf(nm, sizeof(nm), "%d号机 #%s", machine + 1, tail);
+        else                 snprintf(nm, sizeof(nm), PP_TEXT("%d号机 #%s", "Printer %d #%s"), machine + 1, tail);
         lv_label_set_text(s_ov_name[i], nm);
 
         // 状态与进度
@@ -1393,7 +1394,7 @@ void app_printer_enter(void)
     {
         lv_mem_monitor_t mon;
         lv_mem_monitor(&mon);
-        ESP_LOGI("printer", "LVGL池: 总=%d 空=%d 已用=%d%%", (int)mon.total_size,
+        ESP_LOGI("printer", PP_TEXT("LVGL池: 总=%d 空=%d 已用=%d%%", "LVGL pool: total=%d free=%d used=%d%%"), (int)mon.total_size,
                  (int)mon.free_size, (int)mon.used_pct);
     }
 #endif
@@ -1413,7 +1414,7 @@ void app_printer_show_update_notice(void)
     char latest[APP_UPDATE_VERSION_LEN];
     if (!s_scr || !app_update_claim_notice(latest)) return;
     lv_obj_t *notice = label(lv_layer_top(), &font_zh14, C_TEXT, LV_TEXT_ALIGN_CENTER);
-    lv_label_set_text_fmt(notice, "新版本 v%s  设备页", latest);
+    lv_label_set_text_fmt(notice, PP_TEXT("新版本 v%s  设备页", "Update v%s · Device"), latest);
     lv_obj_set_style_bg_color(notice, lv_color_hex(C_PANEL2), 0);
     lv_obj_set_style_bg_opa(notice, LV_OPA_COVER, 0);
     lv_obj_set_style_pad_all(notice, 7, 0);

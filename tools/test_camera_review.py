@@ -109,7 +109,7 @@ class CameraReviewTests(unittest.TestCase):
                 "DISCOVERY": "\n".join(function(sources["provision"], name)
                 for name in ["clear_discovery", "save_cloud_printers", "send_discovery", "discover_handler"])},
             "roster": {"NVS_ROSTER": "\n".join(function(sources["config"], name) for name in [
-                "ensure_open", "config_machine_count", "config_load", "config_save", "config_wifi_count"])},
+                "ensure_open", "config_machine_count", "config_load", "config_save_wifi", "config_save_account", "config_wifi_count"])},
             "config": {"NAMESPACE": function(sources["camera_config"], "namespace_for"),
                        "LOAD": function(sources["camera_config"], "camera_config_load")},
             "wifi": {"STATION": station, "CONNECT": function(sources["wifi"], "connect_current"),
@@ -130,7 +130,7 @@ class CameraReviewTests(unittest.TestCase):
             inputs = [str(source),
                 str(ROOT / "main/app_notify_transition.c"), str(ROOT / "main/app_screen_policy.c"),
                 str(ROOT / "main/camera_frame.c"), str(ROOT / "main/camera_rate.c"),
-                str(ROOT / "main/camera_geometry.c")]
+                str(ROOT / "main/camera_geometry.c"), str(ROOT / "main/bambu_cloud.c")]
             if Path(cls.cc[0]).name.lower() in ("cl", "cl.exe"):
                 options = ["/nologo", "/std:c11", "/experimental:c11atomics", "/Od", "/W4", "/WX", "/utf-8",
                            "/D_CRT_SECURE_NO_WARNINGS", "/wd4100", "/wd4101", "/wd4189", "/wd4505",
