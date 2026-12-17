@@ -12,7 +12,7 @@ set(CORE_ROOT "${CMAKE_CURRENT_LIST_DIR}/../..")
 configure_file("${CORE_ROOT}/main/app_mqtt.c" "${CMAKE_CURRENT_BINARY_DIR}/app_mqtt_under_test.c" COPYONLY)
 set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/app_mqtt_under_test.c" PROPERTIES
     COMPILE_DEFINITIONS "calloc=host_mqtt_calloc;free=host_mqtt_free")
-add_executable(test_mqtt_readonly test_mqtt_readonly.c
+add_executable(test_mqtt_readonly test_mqtt_readonly.c "${CORE_ROOT}/main/bambu_cloud.c"
     "${CMAKE_CURRENT_BINARY_DIR}/app_mqtt_under_test.c" "${CJSON_DIR}/cJSON.c"
     "${CORE_ROOT}/main/app_telemetry.c" "${CORE_ROOT}/main/nozzle_schema_decode.c"
     "${CORE_ROOT}/main/spirit_dispatch.c" "${CORE_ROOT}/main/app_spirit_logic.c")
@@ -28,6 +28,7 @@ else()
         target_link_libraries(test_mqtt_readonly PRIVATE m)
     endif()
 endif()
+add_test(NAME mqtt_global_account COMMAND test_mqtt_readonly global)
 foreach(count RANGE 1 8)
     add_test(NAME mqtt_readonly_${count}_printers COMMAND test_mqtt_readonly ${count})
 endforeach()

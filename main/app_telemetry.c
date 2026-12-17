@@ -1,4 +1,5 @@
 // Allocation-free telemetry adapter, shared by firmware and host regression.
+#include "printpet_text.h"
 #include "app_telemetry.h"
 #include "spirit_dispatch.h"
 #include <stdio.h>
@@ -905,7 +906,7 @@ void app_telemetry_merge(bambu_state_t *st, const char *data, int len, uint64_t 
     if (v) {
         char job[sizeof(st->job)];
         if (decode_job_name(v, ve, job, sizeof(job))) {
-            strlcpy(st->job, job[0] ? job : "等待任务", sizeof(st->job));
+            strlcpy(st->job, job[0] ? job : PP_TEXT("等待任务", "Waiting for job"), sizeof(st->job));
         }
     }
 

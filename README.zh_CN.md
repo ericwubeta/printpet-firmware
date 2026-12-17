@@ -1,8 +1,8 @@
-# PrintPet Spirit 2.0.9
+# PrintPet Spirit 2.0.10
 
 [English](README.md) | 简体中文
 
-同一拓竹中国区账号下最多可监控八台打印机。总览每页最多四台，上下键跨页选机，短按 OK 查看详情。2.0.9 在设置中加入按键音和亮屏时间，并支持多台 AMS HT 独立分页。 [上一公开版](https://github.com/ericwubeta/printpet-firmware/releases/tag/v2.0.8)
+同一拓竹账号下最多可监控八台打印机。2.0.10 增加 Global 账号邮箱验证码绑定，中国区继续使用短信验证码。英文版默认 Global，中文版默认中国区，原有中国区配置可随应用升级保留。 [上一公开版](https://github.com/ericwubeta/printpet-firmware/releases/tag/v2.0.9)
 
 本版社区单文件使用[首装进度页](docs/COMMUNITY-INSTALL.md)，刷入后需要重新配网及登录。六位精灵、短语音和大肥鱼终端开机继续可用。
 

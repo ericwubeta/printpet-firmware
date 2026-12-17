@@ -1,3 +1,4 @@
+#include "printpet_text.h"
 #include "app_spirit_picker.h"
 
 #include "app_spirit_skins.h"
@@ -38,7 +39,7 @@ static lv_obj_t *text(const lv_font_t *font, uint32_t color, const char *value, 
 static void refresh(void)
 {
     const char *name = app_mqtt_name(s_machine);
-    lv_label_set_text(s_heading, app_mqtt_machine_count() > 1 ? (name ? name : app_mqtt_sn(s_machine)) : "精灵");
+    lv_label_set_text(s_heading, app_mqtt_machine_count() > 1 ? (name ? name : app_mqtt_sn(s_machine)) : PP_TEXT("精灵", "Spirits"));
     lv_obj_align(s_heading, LV_ALIGN_TOP_MID, 0, 16);
     spirit_sample_t sample = spirit_player_sample(&s_preview, now_ms());
     const lv_image_dsc_t *frame = app_spirit_skin_frame(s_focus, SPIRIT_IDLE, sample.frame_index);
@@ -61,17 +62,17 @@ static void refresh(void)
     int current = (int)app_spirit_skin_for_machine(s_machine);
     {
         const char *message = "";
-        if (!app_spirit_skin_available(s_focus)) message = "资源未就绪";
-        else if (saving == SPIRIT_SKIN_SAVE_SAVING) message = "保存中...";
-        else if (saving == SPIRIT_SKIN_SAVE_FAILED) message = "保存失败，请重试";
-        else if ((int)s_focus == current) message = "当前精灵";
+        if (!app_spirit_skin_available(s_focus)) message = PP_TEXT("资源未就绪", "Art unavailable");
+        else if (saving == SPIRIT_SKIN_SAVE_SAVING) message = PP_TEXT("保存中...", "Saving…");
+        else if (saving == SPIRIT_SKIN_SAVE_FAILED) message = PP_TEXT("保存失败，请重试", "Couldn't save. Try again.");
+        else if ((int)s_focus == current) message = PP_TEXT("当前精灵", "Selected");
         lv_label_set_text(s_status, message);
         lv_obj_set_style_text_color(s_status, lv_color_hex(saving == SPIRIT_SKIN_SAVE_FAILED ? 0xE5484D : 0x34D97B), 0);
         lv_obj_align(s_status, LV_ALIGN_TOP_MID, 0, 258);
         s_last_save = saving;
         s_last_current = current;
     }
-    lv_label_set_text(s_help, s_choose_machine ? "上下选机器 · OK 选择" : "上下选择 · OK 使用");
+    lv_label_set_text(s_help, s_choose_machine ? PP_TEXT("上下选机器 · OK 选择", "↑↓ Printer · OK Select") : PP_TEXT("上下选择 · OK 使用", "↑↓ Browse · OK Apply"));
     lv_obj_align(s_help, LV_ALIGN_TOP_MID, 0, 282);
 }
 
@@ -114,7 +115,7 @@ void app_spirit_picker_enter(void)
     lv_obj_set_style_bg_color(s_screen, lv_color_hex(0x0B0F16), 0);
     lv_obj_set_style_border_width(s_screen, 0, 0);
     lv_obj_set_style_pad_all(s_screen, 0, 0);
-    s_heading = text(&font_zh14, 0xE6EDF3, "精灵", 16);
+    s_heading = text(&font_zh14, 0xE6EDF3, PP_TEXT("精灵", "Spirits"), 16);
     lv_obj_set_width(s_heading, 220);
     lv_obj_set_style_text_align(s_heading, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_long_mode(s_heading, LV_LABEL_LONG_DOT);
@@ -135,7 +136,7 @@ void app_spirit_picker_enter(void)
     }
     s_status = text(&font_zh14, 0x34D97B, "", 258);
     s_help = text(&font_zh14, 0x6B7A8C, "", 282);
-    text(&font_zh14, 0x6B7A8C, "长按 OK 返回", 302);
+    text(&font_zh14, 0x6B7A8C, PP_TEXT("长按 OK 返回", "Hold OK to go back"), 302);
     s_timer = lv_timer_create(tick, 40, NULL);
     refresh();
     lv_screen_load(s_screen);

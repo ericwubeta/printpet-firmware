@@ -1,4 +1,5 @@
 // Generated from accepted native frames and authorized clone outputs.
+#include "printpet_text.h"
 #include "spirit_external_assets.h"
 #include <string.h>
 #include <stdint.h>
@@ -53,8 +54,8 @@ static const spirit_device_clip_t s_clips[2][3][4]={
 },
 };
 static const char *const s_text[2][11]={
-{"这场打印还在继续。我在旁边看着，有变化就告诉你。","咦？演出怎么暂停了？原因还不清楚，来看看设备提示。","谢幕时刻到！打印完成，去看看这次的作品吧。","这场打印没有完成。先看设备提示，我们再想办法。","设备报告缺料了。先看看供料提示，再安排下一幕。","温度记录在这里，请看实际数值。","温度这一幕，就按上报来核对。","耗材信息到场，请看实际用料。","线轴点名啦，实际信息在这里。","设备信息到了，请看连接记录。","巡场记录就位，连接状态在这里。"},
-{"打印还在忙呢。你先忙你的，有新变化我再叫你。","嗯？怎么暂停啦？先别猜原因，来看看设备提示。","叮咚，打印完成！快去看看新鲜出炉的小作品吧。","这次打印没完成。先看看设备提示，咱们再想办法。","设备报告缺料啦。来，先看看供料提示。","温度小抄来啦，看看实际数值。","热不热先不猜，照着上报来看。","耗材点名啦，来看看实际用料。","线轴小队报到，信息都在这里。","设备信息来啦，连接情况在这里。","信号小抄到了，来看看上报吧。"},
+{PP_TEXT("这场打印还在继续。我在旁边看着，有变化就告诉你。", "The show goes on. I'll watch."),PP_TEXT("咦？演出怎么暂停了？原因还不清楚，来看看设备提示。", "Paused. Check the printer."),PP_TEXT("谢幕时刻到！打印完成，去看看这次的作品吧。", "Curtain call! It's finished."),PP_TEXT("这场打印没有完成。先看设备提示，我们再想办法。", "The print stopped. Check alerts."),PP_TEXT("设备报告缺料了。先看看供料提示，再安排下一幕。", "Out of filament. Check the spool."),PP_TEXT("温度记录在这里，请看实际数值。", "Here are the reported temps."),PP_TEXT("温度这一幕，就按上报来核对。", "Let's check the temps."),PP_TEXT("耗材信息到场，请看实际用料。", "Here's the filament report."),PP_TEXT("线轴点名啦，实际信息在这里。", "Let's check the spools."),PP_TEXT("设备信息到了，请看连接记录。", "Here's the connection status."),PP_TEXT("巡场记录就位，连接状态在这里。", "Let's check the connection.")},
+{PP_TEXT("打印还在忙呢。你先忙你的，有新变化我再叫你。", "It's still going. I've got it."),PP_TEXT("嗯？怎么暂停啦？先别猜原因，来看看设备提示。", "Paused? Let's check the printer."),PP_TEXT("叮咚，打印完成！快去看看新鲜出炉的小作品吧。", "It's done! Come see."),PP_TEXT("这次打印没完成。先看看设备提示，咱们再想办法。", "It stopped. Check the printer."),PP_TEXT("设备报告缺料啦。来，先看看供料提示。", "Out of filament. Check the spool."),PP_TEXT("温度小抄来啦，看看实际数值。", "Here are the actual temps."),PP_TEXT("热不热先不猜，照着上报来看。", "Let's have a look at the temps."),PP_TEXT("耗材点名啦，来看看实际用料。", "The spools are checking in."),PP_TEXT("线轴小队报到，信息都在这里。", "Here's what the spools report."),PP_TEXT("设备信息来啦，连接情况在这里。", "Here's how we're connected."),PP_TEXT("信号小抄到了，来看看上报吧。", "Let's check the signal.")},
 };
 static uint32_t crc32(const uint8_t *p,size_t n) {uint32_t c=~0u;for(size_t i=0;i<n;i++){c^=p[i];for(unsigned b=0;b<8;b++)c=(c>>1)^((0u-(c&1u))&0xedb88320u);}return ~c;}
 bool spirit_external_attach(const void *data,size_t size) {

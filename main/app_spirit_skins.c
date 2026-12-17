@@ -1,3 +1,4 @@
+#include "printpet_text.h"
 #include "app_spirit_skins.h"
 
 #include <stddef.h>
@@ -108,10 +109,10 @@ spirit_skin_id_t app_spirit_skin_current(void)
 const char *app_spirit_skin_name(spirit_skin_id_t id)
 {
     static const char *const names[SPIRIT_SKIN_COUNT] = {
-        "大肥鱼", "Claude Code", "Codex 白", "Codex 黑", "芙宁娜", "胡桃"
+        PP_TEXT("大肥鱼", "Da Fei Yu"), "Claude Code", PP_TEXT("Codex 白", "Codex White"), PP_TEXT("Codex 黑", "Codex Black"), PP_TEXT("芙宁娜", "Furina"), PP_TEXT("胡桃", "Hu Tao")
     };
-    if (id == SPIRIT_SKIN_FURINA && !spirit_external_ready()) return "芙宁娜(资源未就绪)";
-    if (id == SPIRIT_SKIN_HUTAO && !spirit_external_ready()) return "胡桃(资源未就绪)";
+    if (id == SPIRIT_SKIN_FURINA && !spirit_external_ready()) return PP_TEXT("芙宁娜(资源未就绪)", "Furina");
+    if (id == SPIRIT_SKIN_HUTAO && !spirit_external_ready()) return PP_TEXT("胡桃(资源未就绪)", "Hu Tao");
     return names[valid_skin(id) ? (unsigned)id : SPIRIT_SKIN_FISH];
 }
 

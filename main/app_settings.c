@@ -1,4 +1,5 @@
 // Persist the four local display and audio preferences.
+#include "printpet_text.h"
 #include "app_settings.h"
 
 #include "app_notify.h"
@@ -125,12 +126,12 @@ static void refresh(void)
     for (unsigned row = 0; row < ROWS; row++) {
         unsigned value = row == BRIGHTNESS ? s_bright : s_volume;
         bool active = row == s_sel;
-        if (row == KEY_SOUND) lv_label_set_text(s_value[row], app_settings_key_sound() ? "开" : "关");
+        if (row == KEY_SOUND) lv_label_set_text(s_value[row], app_settings_key_sound() ? PP_TEXT("开", "On") : PP_TEXT("关", "Off"));
         else if (row == KEY_TONE_VOLUME) lv_label_set_text_fmt(s_value[row], "%u%%", app_settings_key_volume());
         else if (row == SCREEN_TIME) {
             unsigned seconds = app_settings_screen_seconds();
-            if (seconds) lv_label_set_text_fmt(s_value[row], "%u 秒", seconds);
-            else lv_label_set_text(s_value[row], "常亮");
+            if (seconds) lv_label_set_text_fmt(s_value[row], PP_TEXT("%u 秒", "%u sec"), seconds);
+            else lv_label_set_text(s_value[row], PP_TEXT("常亮", "Always on"));
         } else lv_label_set_text_fmt(s_value[row], "%u%%", value);
         lv_obj_set_style_text_color(s_name[row], lv_color_hex(active ? C_GREEN : C_DIM), 0);
         lv_obj_set_style_text_color(s_value[row], lv_color_hex(active ? C_GREEN : C_TEXT), 0);
@@ -154,13 +155,13 @@ void app_settings_enter(void)
     lv_obj_set_style_pad_all(s_screen, 0, 0);
 
     lv_obj_t *title = label(s_screen, &font_zh20, C_TEXT, 20, 16, 200, LV_TEXT_ALIGN_CENTER);
-    lv_label_set_text(title, "设置");
+    lv_label_set_text(title, PP_TEXT("设置", "Settings"));
     // 版本号放在这里，设备页标题只保留机型名（用户要求不要跟在 X2D 后面）。
     lv_obj_t *version = label(s_screen, &font_zh14, C_DIM, 120, 20, 100, LV_TEXT_ALIGN_RIGHT);
     lv_label_set_text(version, "v" FW_VERSION);
 
     const int positions[] = {51, 94, 139, 169, 198};
-    const char *names[] = {"音量", "亮度", "按键音", "按键音量", "亮屏时间"};
+    const char *names[] = {PP_TEXT("音量", "Voice volume"), PP_TEXT("亮度", "Brightness"), PP_TEXT("按键音", "Key sounds"), PP_TEXT("按键音量", "Key volume"), PP_TEXT("亮屏时间", "Screen time")};
     for (unsigned row = 0; row < ROWS; row++) {
         int y = positions[row];
         s_name[row] = label(s_screen, &font_zh14, C_DIM, 20, y, 90, LV_TEXT_ALIGN_LEFT);
@@ -179,12 +180,12 @@ void app_settings_enter(void)
     }
 
     lv_obj_t *credit = label(s_screen, &font_zh14, C_DIM, 10, 221, 220, LV_TEXT_ALIGN_CENTER);
-    lv_label_set_text(credit, "原神 / 米哈游\n芙宁娜·钱琛 / 胡桃·陶典\nAI克隆合成 · 非商用");
+    lv_label_set_text(credit, PP_TEXT("原神 / 米哈游\n芙宁娜·钱琛 / 胡桃·陶典\nAI克隆合成 · 非商用", "Genshin Impact / miHoYo\nQian Chen · Tao Dian\nAI voices · Noncommercial"));
 
     lv_obj_t *s_help = label(s_screen, &font_zh14, C_DIM, 20, 282, 200, LV_TEXT_ALIGN_CENTER);
-    lv_label_set_text(s_help, "OK 切换 · 上下调节");
+    lv_label_set_text(s_help, PP_TEXT("OK 切换 · 上下调节", "OK Next · ↑↓ Adjust"));
     lv_obj_t *s_back = label(s_screen, &font_zh14, C_DIM, 20, 302, 200, LV_TEXT_ALIGN_CENTER);
-    lv_label_set_text(s_back, "长按 OK 返回");
+    lv_label_set_text(s_back, PP_TEXT("长按 OK 返回", "Hold OK to go back"));
 
     refresh();
     lv_screen_load(s_screen);

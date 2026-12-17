@@ -1,9 +1,8 @@
-# PrintPet Spirit 2.0.9
+# PrintPet Spirit 2.0.10
 
 English | [简体中文](README.zh_CN.md)
 
-Monitor up to eight printers on a single Bambu China-region account, with
-four per overview page. Spirit 2.0.9 adds a key sound toggle, configurable display timeout and separate pages for connected AMS HT units. [Previous public release](https://github.com/ericwubeta/printpet-firmware/releases/tag/v2.0.8)
+Monitor up to eight printers on one Bambu Lab account. Spirit 2.0.10 adds Global account setup with an email code alongside Mainland China setup by SMS. The English build defaults to Global and the Chinese build defaults to Mainland China. Existing China settings carry forward on an application upgrade. [Previous public release](https://github.com/ericwubeta/printpet-firmware/releases/tag/v2.0.9)
 
 The [community installer](docs/COMMUNITY-INSTALL.md) shows first-install progress
 and requires setting up Wi-Fi and the account again. Six spirits, short voice
